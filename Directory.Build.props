@@ -1,0 +1,13 @@
+<Project>
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Deterministic>true</Deterministic>
+    <Version>0.1.0</Version>
+    <Authors>Spandan Bole</Authors>
+    <Company>NullZip</Company>
+    <Product>NullZip</Product>
+    <Copyright>Copyright (c) 2026 Spandan Bole</Copyright>
+  </PropertyGroup>
+</Project>

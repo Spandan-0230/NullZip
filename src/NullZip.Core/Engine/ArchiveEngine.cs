@@ -1,0 +1,803 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using NullZip.Core.Models;
+using NullZip.Core.Power;
+using NullZip.Core.Worker;
+using SharpCompress.Archives;
+using SharpCompress.Common;
+using SharpCompress.Common.Options;
+using SharpCompress.Readers;
+using SharpCompress.Writers;
+using SharpCompress.Writers.GZip;
+using SharpCompress.Writers.SevenZip;
+using SharpCompress.Writers.Tar;
+using SharpCompress.Writers.Zip;
+
+namespace NullZip.Core.Engine;
+
+public sealed class ArchiveEngine
+{
+    private const int DefaultBufferSize = 256 * 1024;
+    private static readonly HashSet<string> ReaderFirstExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".tgz", ".tbz", ".tbz2", ".txz", ".tzst", ".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst", ".tar.lz"
+    };
+
+    public Task<ArchiveInspection> InspectAsync(string archivePath, string? password = null, CancellationToken cancellationToken = default)
+    {
+        return Task.Run(() => Inspect(archivePath, password, cancellationToken), cancellationToken);
+    }
+
+    public Task<WorkerEvent> ExecuteAsync(WorkerRequest request, Action<WorkerEvent>? onProgress, PauseController pause, CancellationToken cancellationToken)
+    {
+        return Task.Run(() => Execute(request, onProgress, pause, cancellationToken), cancellationToken);
+    }
+
+    public ArchiveInspection Inspect(string archivePath, string? password = null, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(archivePath))
+        {
+            throw new ArgumentException("Choose an archive to open.");
+        }
+
+        var fullPath = Path.GetFullPath(archivePath);
+        if (!File.Exists(fullPath))
+        {
+            throw new FileNotFoundException("The archive no longer exists.", fullPath);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var options = CreateReaderOptions(password);
+        using var session = OpenSession(fullPath, options, preferReader: PreferReader(fullPath));
+        var entries = new List<ArchiveEntryInfo>();
+        var isEncrypted = false;
+        var isSolid = session.Archive?.IsSolid ?? false;
+
+        while (session.Reader.MoveToNextEntry())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var entry = session.Reader.Entry;
+            isEncrypted |= entry.IsEncrypted;
+            isSolid |= entry.IsSolid;
+            entries.Add(ToInfo(entry));
+        }
+
+        isEncrypted |= entries.Any(e => e.IsEncrypted);
+        var formatId = DetermineFormatId(fullPath, session.Reader.Type);
+        return new ArchiveInspection
+        {
+            ArchivePath = fullPath,
+            FormatId = formatId,
+            FormatName = ArchiveFormatCatalog.DisplayName(formatId),
+            ArchiveSize = new FileInfo(fullPath).Length,
+            IsSolid = isSolid,
+            IsEncrypted = isEncrypted,
+            TotalUncompressedSize = entries.Where(e => !e.IsDirectory).Sum(e => Math.Max(0, e.Size)),
+            Entries = entries
+        };
+    }
+
+    public WorkerEvent Execute(WorkerRequest request, Action<WorkerEvent>? onProgress, PauseController pause, CancellationToken cancellationToken)
+    {
+        return request.Operation switch
+        {
+            WorkerOperation.Create => ExecuteCreate(request, onProgress, pause, cancellationToken),
+            WorkerOperation.Extract => ExecuteReadOperation(request, onProgress, pause, cancellationToken, testOnly: false),
+            WorkerOperation.Test => ExecuteReadOperation(request, onProgress, pause, cancellationToken, testOnly: true),
+            _ => throw new ArgumentOutOfRangeException(nameof(request.Operation))
+        };
+    }
+
+    private static WorkerEvent ExecuteCreate(WorkerRequest request, Action<WorkerEvent>? onProgress, PauseController pause, CancellationToken cancellationToken)
+    {
+        var plan = PowerPlanner.Create(PowerPlanner.Parse(request.PowerMode));
+        if (string.IsNullOrWhiteSpace(request.OutputPath))
+        {
+            throw new ArgumentException("Choose where to save the archive.");
+        }
+
+        var outputPath = Path.GetFullPath(request.OutputPath);
+        var format = ArchiveFormatCatalog.Find(request.FormatId)
+                     ?? throw new ArgumentException($"Unsupported archive format: {request.FormatId}");
+        if (!format.CanCreate)
+        {
+            throw new ArgumentException($"{format.Name} creation is not available yet.");
+        }
+
+        var sources = request.Sources
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Select(Path.GetFullPath)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (sources.Count == 0)
+        {
+            throw new ArgumentException("Add at least one file or folder.");
+        }
+
+        foreach (var source in sources)
+        {
+            if (!File.Exists(source) && !Directory.Exists(source))
+            {
+                throw new FileNotFoundException($"Source not found: {Path.GetFileName(source)}", source);
+            }
+
+            if (Directory.Exists(source) && IsPathInside(outputPath, source))
+            {
+                throw new InvalidOperationException("The archive can't be saved inside a folder it is archiving.");
+            }
+
+            if (File.Exists(source) && string.Equals(source, outputPath, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("The archive can't overwrite one of its own source files.");
+            }
+        }
+
+        if (format.Id == "gz" && (sources.Count != 1 || !File.Exists(sources[0])))
+        {
+            throw new InvalidOperationException("GZip stores exactly one file. Choose a single file or use TAR.GZ.");
+        }
+
+        var entries = BuildCreatePlan(sources, out var totalBytes, out var fileCount);
+        var outputDirectory = Path.GetDirectoryName(outputPath) ?? Environment.CurrentDirectory;
+        Directory.CreateDirectory(outputDirectory);
+        var tempPath = Path.Combine(outputDirectory, $".{Path.GetFileName(outputPath)}.{Guid.NewGuid():N}.nzpart");
+        var bufferSize = Math.Clamp(request.BufferSizeKb, 64, 4096) * 1024;
+        var level = Math.Clamp(request.CompressionLevel, 1, 9);
+        var (archiveType, writerOptions) = CreateWriterOptions(format.Id, level, bufferSize);
+
+        var stopwatch = Stopwatch.StartNew();
+        var progress = new ProgressTracker(onProgress, "Compressing", plan, fileCount, totalBytes, stopwatch);
+        long bytesRead = 0;
+        long bytesWritten = 0;
+        var entriesDone = 0;
+
+        try
+        {
+            using (var fileStream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, bufferSize, FileOptions.SequentialScan))
+            using (var counting = new CountingWriteStream(fileStream, count => { Interlocked.Add(ref bytesWritten, count); }))
+            using (var writer = WriterFactory.OpenWriter(counting, archiveType, writerOptions))
+            {
+                foreach (var item in entries)
+                {
+                    pause.WaitIfPaused(cancellationToken);
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    if (item.IsDirectory)
+                    {
+                        writer.WriteDirectory(item.EntryName.TrimEnd('/'), DateTime.UtcNow);
+                        continue;
+                    }
+
+                    var sourcePath = item.SourcePath!;
+                    progress.SetFile(item.EntryName, force: true);
+                    using (var source = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize, FileOptions.SequentialScan))
+                    using (var tracked = new ProgressReadStream(source, count =>
+                    {
+                        var done = Interlocked.Add(ref bytesRead, count);
+                        progress.Report(item.EntryName, done, entriesDone, Interlocked.Read(ref bytesWritten));
+                    }))
+                    {
+                        writer.Write(item.EntryName, tracked, File.GetLastWriteTimeUtc(sourcePath));
+                    }
+
+                    entriesDone++;
+                    progress.Report(item.EntryName, Interlocked.Read(ref bytesRead), entriesDone, Interlocked.Read(ref bytesWritten), force: true);
+                }
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            File.Move(tempPath, outputPath, overwrite: true);
+        }
+        catch
+        {
+            TryDeleteFile(tempPath);
+            throw;
+        }
+
+        stopwatch.Stop();
+        var finalSize = new FileInfo(outputPath).Length;
+        progress.Complete(fileCount, finalSize);
+        return new WorkerEvent
+        {
+            Type = "result",
+            Success = true,
+            OutputPath = outputPath,
+            Entries = fileCount,
+            InputBytes = totalBytes,
+            OutputBytes = finalSize,
+            Ratio = totalBytes > 0 ? (double)finalSize / totalBytes : 0,
+            ElapsedMs = stopwatch.ElapsedMilliseconds,
+            PowerSummary = plan.Summary,
+            Message = $"Created {Path.GetFileName(outputPath)}"
+        };
+    }
+
+    private static WorkerEvent ExecuteReadOperation(WorkerRequest request, Action<WorkerEvent>? onProgress, PauseController pause, CancellationToken cancellationToken, bool testOnly)
+    {
+        var plan = PowerPlanner.Create(PowerPlanner.Parse(request.PowerMode));
+        if (string.IsNullOrWhiteSpace(request.InputPath))
+        {
+            throw new ArgumentException("Choose an archive to open.");
+        }
+
+        var archivePath = Path.GetFullPath(request.InputPath);
+        if (!File.Exists(archivePath))
+        {
+            throw new FileNotFoundException("The archive no longer exists.", archivePath);
+        }
+
+        var outputRoot = testOnly
+            ? null
+            : Path.GetFullPath(request.OutputPath ?? throw new ArgumentException("Choose where to extract the archive."));
+        if (outputRoot is not null)
+        {
+            Directory.CreateDirectory(outputRoot);
+        }
+
+        var bufferSize = Math.Clamp(request.BufferSizeKb, 64, 4096) * 1024;
+        var options = CreateReaderOptions(request.Password, bufferSize);
+        var selection = request.SelectedEntries is { Count: > 0 }
+            ? new HashSet<string>(request.SelectedEntries, StringComparer.Ordinal)
+            : null;
+        var preferReader = PreferReader(archivePath);
+
+        // Pass 1: read the entry table so progress can be meaningful and cancellation can happen early.
+        long totalBytes = 0;
+        var totalEntries = 0;
+        using (var scan = OpenSession(archivePath, options, preferReader))
+        {
+            while (scan.Reader.MoveToNextEntry())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var entry = scan.Reader.Entry;
+                if (entry.IsDirectory || !IsSelected(entry.Key ?? string.Empty, selection))
+                {
+                    continue;
+                }
+
+                totalEntries++;
+                totalBytes += Math.Max(0, entry.Size);
+            }
+        }
+
+        var stopwatch = Stopwatch.StartNew();
+        var progress = new ProgressTracker(onProgress, testOnly ? "Testing" : "Extracting", plan, totalEntries, totalBytes, stopwatch);
+        long bytesDone = 0;
+        long bytesWritten = 0;
+        var entriesDone = 0;
+        var skipped = 0;
+
+        using var session = OpenSession(archivePath, options, preferReader);
+        while (session.Reader.MoveToNextEntry())
+        {
+            pause.WaitIfPaused(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            var entry = session.Reader.Entry;
+            var key = entry.Key ?? string.Empty;
+
+            if (!IsSelected(key, selection))
+            {
+                continue;
+            }
+
+            if (entry.IsDirectory)
+            {
+                if (!testOnly)
+                {
+                    var directoryPath = SafePath.Resolve(outputRoot!, key);
+                    Directory.CreateDirectory(directoryPath);
+                }
+                continue;
+            }
+
+            if (!string.IsNullOrEmpty(entry.LinkTarget))
+            {
+                skipped++;
+                bytesDone += Math.Max(0, entry.Size);
+                entriesDone++;
+                progress.Report(key, bytesDone, entriesDone, bytesWritten, force: true);
+                continue;
+            }
+
+            var destinationPath = testOnly ? null : SafePath.Resolve(outputRoot!, key);
+            if (destinationPath is not null && File.Exists(destinationPath) && !request.Overwrite)
+            {
+                skipped++;
+                bytesDone += Math.Max(0, entry.Size);
+                entriesDone++;
+                progress.Report(key, bytesDone, entriesDone, bytesWritten, force: true);
+                continue;
+            }
+
+            progress.SetFile(key, force: true);
+            var tempPath = destinationPath is null
+                ? null
+                : Path.Combine(Path.GetDirectoryName(destinationPath)!, $".{Path.GetFileName(destinationPath)}.{Guid.NewGuid():N}.nzpart");
+
+            try
+            {
+                if (destinationPath is not null)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
+                }
+
+                var crc = new Crc32();
+                using (var entryStream = session.Reader.OpenEntryStream())
+                using (var destinationStream = destinationPath is null
+                           ? null
+                           : new FileStream(tempPath!, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize, FileOptions.SequentialScan))
+                {
+                    var buffer = new byte[bufferSize];
+                    int read;
+                    while ((read = entryStream.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        pause.WaitIfPaused(cancellationToken);
+                        cancellationToken.ThrowIfCancellationRequested();
+                        crc.Append(buffer.AsSpan(0, read));
+                        if (destinationStream is not null)
+                        {
+                            destinationStream.Write(buffer, 0, read);
+                            bytesWritten += read;
+                        }
+                        bytesDone += read;
+                        progress.Report(key, bytesDone, entriesDone, bytesWritten);
+                    }
+                }
+
+                if (entry.Crc != 0 && (uint)(entry.Crc & 0xFFFFFFFF) != crc.Value)
+                {
+                    throw new InvalidDataException($"Checksum mismatch while reading '{key}'.");
+                }
+
+                if (destinationPath is not null)
+                {
+                    File.Move(tempPath!, destinationPath, overwrite: true);
+                    if (request.PreserveFileTime && entry.LastModifiedTime is { } stamp)
+                    {
+                        try
+                        {
+                            File.SetLastWriteTime(destinationPath, stamp);
+                        }
+                        catch
+                        {
+                            // Timestamp restoration is best-effort on filesystems that reject it.
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                if (tempPath is not null)
+                {
+                    TryDeleteFile(tempPath);
+                }
+                throw;
+            }
+
+            entriesDone++;
+            progress.Report(key, bytesDone, entriesDone, bytesWritten, force: true);
+        }
+
+        stopwatch.Stop();
+        progress.Complete(entriesDone, bytesWritten);
+        var archiveSize = new FileInfo(archivePath).Length;
+        return new WorkerEvent
+        {
+            Type = "result",
+            Success = true,
+            OutputPath = outputRoot ?? archivePath,
+            Entries = entriesDone,
+            Skipped = skipped,
+            InputBytes = archiveSize,
+            OutputBytes = bytesWritten,
+            Ratio = bytesWritten > 0 ? (double)archiveSize / bytesWritten : 0,
+            ElapsedMs = stopwatch.ElapsedMilliseconds,
+            PowerSummary = plan.Summary,
+            Message = testOnly
+                ? $"Tested {entriesDone} {(entriesDone == 1 ? "entry" : "entries")} successfully"
+                : $"Extracted {entriesDone} {(entriesDone == 1 ? "entry" : "entries")}" + (skipped > 0 ? $" · {skipped} skipped" : string.Empty)
+        };
+    }
+
+    private static (ArchiveType ArchiveType, IWriterOptions Options) CreateWriterOptions(string formatId, int level, int bufferSize)
+    {
+        return formatId switch
+        {
+            "7z" => (ArchiveType.SevenZip, new SevenZipWriterOptions(CompressionType.LZMA2)
+            {
+                CompressionLevel = level,
+                CompressHeader = true,
+                BufferSize = bufferSize
+            }),
+            "zip" => (ArchiveType.Zip, new ZipWriterOptions(CompressionType.Deflate)
+            {
+                CompressionLevel = level,
+                UseZip64 = true,
+                BufferSize = bufferSize
+            }),
+            "tar" => (ArchiveType.Tar, new TarWriterOptions(CompressionType.None, true)
+            {
+                CompressionLevel = level,
+                BufferSize = bufferSize
+            }),
+            "tar.gz" => (ArchiveType.Tar, new TarWriterOptions(CompressionType.GZip, true)
+            {
+                CompressionLevel = level,
+                BufferSize = bufferSize
+            }),
+            "tar.bz2" => (ArchiveType.Tar, new TarWriterOptions(CompressionType.BZip2, true)
+            {
+                CompressionLevel = level,
+                BufferSize = bufferSize
+            }),
+            "gz" => (ArchiveType.GZip, new GZipWriterOptions(level)
+            {
+                BufferSize = bufferSize
+            }),
+            _ => throw new ArgumentException($"Unsupported archive format: {formatId}")
+        };
+    }
+
+    private static List<CreateEntry> BuildCreatePlan(List<string> sources, out long totalBytes, out int fileCount)
+    {
+        var result = new List<CreateEntry>();
+        var usedRootNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        totalBytes = 0;
+        fileCount = 0;
+
+        var enumerationOptions = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
+            AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.System,
+            ReturnSpecialDirectories = false
+        };
+
+        foreach (var source in sources)
+        {
+            if (File.Exists(source))
+            {
+                var rootName = UniqueRootName(Path.GetFileName(source), usedRootNames);
+                result.Add(new CreateEntry(rootName, source, IsDirectory: false));
+                totalBytes += new FileInfo(source).Length;
+                fileCount++;
+                continue;
+            }
+
+            if (!Directory.Exists(source))
+            {
+                continue;
+            }
+
+            var rootNameForDirectory = UniqueRootName(new DirectoryInfo(source).Name, usedRootNames);
+            result.Add(new CreateEntry(rootNameForDirectory + "/", null, IsDirectory: true));
+
+            var directories = Directory.EnumerateDirectories(source, "*", enumerationOptions)
+                .OrderBy(d => d, StringComparer.OrdinalIgnoreCase);
+            foreach (var directory in directories)
+            {
+                var relative = Path.GetRelativePath(source, directory).Replace('\\', '/');
+                result.Add(new CreateEntry($"{rootNameForDirectory}/{relative}/", null, IsDirectory: true));
+            }
+
+            var files = Directory.EnumerateFiles(source, "*", enumerationOptions)
+                .OrderBy(f => f, StringComparer.OrdinalIgnoreCase);
+            foreach (var file in files)
+            {
+                var relative = Path.GetRelativePath(source, file).Replace('\\', '/');
+                result.Add(new CreateEntry($"{rootNameForDirectory}/{relative}", file, IsDirectory: false));
+                totalBytes += new FileInfo(file).Length;
+                fileCount++;
+            }
+        }
+
+        return result;
+    }
+
+    private static string UniqueRootName(string name, HashSet<string> used)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            name = "archive";
+        }
+
+        var candidate = name;
+        var index = 2;
+        while (!used.Add(candidate))
+        {
+            candidate = $"{name} ({index++})";
+        }
+        return candidate;
+    }
+
+    private static bool IsPathInside(string candidate, string directory)
+    {
+        var dir = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var full = Path.GetFullPath(candidate);
+        return full.StartsWith(dir, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsSelected(string key, HashSet<string>? selection)
+    {
+        if (selection is null)
+        {
+            return true;
+        }
+
+        if (selection.Contains(key))
+        {
+            return true;
+        }
+
+        var trimmed = key.Replace('\\', '/').TrimEnd('/');
+        foreach (var selected in selection)
+        {
+            var root = selected.Replace('\\', '/').TrimEnd('/');
+            if (root.Length > 0 && trimmed.StartsWith(root + "/", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool PreferReader(string archivePath)
+    {
+        var name = Path.GetFileName(archivePath).ToLowerInvariant();
+        return ReaderFirstExtensions.Any(name.EndsWith);
+    }
+
+    private static ReaderOptions CreateReaderOptions(string? password, int bufferSize = DefaultBufferSize)
+    {
+        return ReaderOptions.ForFilePath with
+        {
+            LookForHeader = true,
+            Password = string.IsNullOrEmpty(password) ? null : password,
+            BufferSize = bufferSize,
+            DisableCheckIncomplete = false
+        };
+    }
+
+    private static ReaderSession OpenSession(string path, ReaderOptions options, bool preferReader)
+    {
+        Exception? archiveError = null;
+        if (!preferReader)
+        {
+            IArchive? archive = null;
+            IReader? reader = null;
+            try
+            {
+                archive = ArchiveFactory.OpenArchive(path, options);
+                reader = archive.ExtractAllEntries();
+                return new ReaderSession(reader, archive);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                reader?.Dispose();
+                archive?.Dispose();
+                archiveError = ex;
+            }
+        }
+
+        try
+        {
+            return new ReaderSession(ReaderFactory.OpenReader(path, options), null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw archiveError ?? ex;
+        }
+    }
+
+    private static ArchiveEntryInfo ToInfo(IEntry entry)
+    {
+        return new ArchiveEntryInfo(
+            entry.Key ?? string.Empty,
+            entry.IsDirectory,
+            entry.IsDirectory ? 0 : Math.Max(0, entry.Size),
+            Math.Max(0, entry.CompressedSize),
+            entry.LastModifiedTime,
+            entry.IsEncrypted,
+            entry.IsSolid,
+            entry.LinkTarget);
+    }
+
+    private static string DetermineFormatId(string path, ArchiveType archiveType)
+    {
+        var id = ArchiveFormatCatalog.IdFromFileName(path);
+        if (id != "archive")
+        {
+            return id;
+        }
+
+        return archiveType switch
+        {
+            ArchiveType.SevenZip => "7z",
+            ArchiveType.Zip => "zip",
+            ArchiveType.Tar => "tar",
+            ArchiveType.GZip => "gz",
+            ArchiveType.Rar => "rar",
+            _ => archiveType.ToString().ToLowerInvariant()
+        };
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch
+        {
+            // Cleanup is best-effort; the original exception is more useful.
+        }
+    }
+
+    private sealed record CreateEntry(string EntryName, string? SourcePath, bool IsDirectory);
+
+    private sealed class ReaderSession : IDisposable
+    {
+        public IReader Reader { get; }
+        public IArchive? Archive { get; }
+
+        public ReaderSession(IReader reader, IArchive? archive)
+        {
+            Reader = reader;
+            Archive = archive;
+        }
+
+        public void Dispose()
+        {
+            try
+            {
+                Reader.Dispose();
+            }
+            finally
+            {
+                Archive?.Dispose();
+            }
+        }
+    }
+
+    private sealed class ProgressTracker
+    {
+        private readonly Action<WorkerEvent>? _onProgress;
+        private readonly string _phase;
+        private readonly PowerPlan _plan;
+        private readonly int _entriesTotal;
+        private readonly long _bytesTotal;
+        private readonly Stopwatch _stopwatch;
+        private readonly object _gate = new();
+        private long _lastEmitTicks;
+        private string? _currentFile;
+        private bool _forcePending;
+
+        public ProgressTracker(Action<WorkerEvent>? onProgress, string phase, PowerPlan plan, int entriesTotal, long bytesTotal, Stopwatch stopwatch)
+        {
+            _onProgress = onProgress;
+            _phase = phase;
+            _plan = plan;
+            _entriesTotal = entriesTotal;
+            _bytesTotal = bytesTotal;
+            _stopwatch = stopwatch;
+        }
+
+        public void SetFile(string currentFile, bool force = false)
+        {
+            _currentFile = currentFile;
+            if (force) _forcePending = true;
+        }
+
+        public void Report(string currentFile, long bytesDone, int entriesDone, long outputBytes, bool force = false)
+        {
+            if (_onProgress is null) return;
+            _currentFile = currentFile;
+            if (force) _forcePending = true;
+
+            var now = Stopwatch.GetTimestamp();
+            var elapsedTicks = now - Interlocked.Read(ref _lastEmitTicks);
+            if (!_forcePending && elapsedTicks < Stopwatch.Frequency / 10)
+            {
+                return;
+            }
+
+            lock (_gate)
+            {
+                if (!force && !_forcePending && Stopwatch.GetTimestamp() - _lastEmitTicks < Stopwatch.Frequency / 10)
+                {
+                    return;
+                }
+                _lastEmitTicks = Stopwatch.GetTimestamp();
+                _forcePending = false;
+                _onProgress(BuildEvent(currentFile, bytesDone, entriesDone, outputBytes, final: false));
+            }
+        }
+
+        public void Complete(int entriesDone, long outputBytes)
+        {
+            if (_onProgress is null) return;
+            lock (_gate)
+            {
+                _onProgress(BuildEvent(_currentFile ?? string.Empty, _bytesTotal, entriesDone, outputBytes, final: true));
+            }
+        }
+
+        private WorkerEvent BuildEvent(string currentFile, long bytesDone, int entriesDone, long outputBytes, bool final)
+        {
+            var elapsed = Math.Max(0.001, _stopwatch.Elapsed.TotalSeconds);
+            var speed = bytesDone / elapsed;
+            var remaining = Math.Max(0, _bytesTotal - bytesDone);
+            var eta = speed > 1 ? remaining / speed : 0;
+            var bytesPercent = _bytesTotal > 0 ? Math.Clamp((double)bytesDone / _bytesTotal * 100.0, 0, 100) : (final ? 100 : 0);
+            var entryPercent = _entriesTotal > 0 ? Math.Clamp((double)entriesDone / _entriesTotal * 100.0, 0, 100) : (final ? 100 : 0);
+            var percent = _bytesTotal > 0 ? bytesPercent : entryPercent;
+            if (final) percent = 100;
+
+            return new WorkerEvent
+            {
+                Type = "progress",
+                Phase = _phase,
+                CurrentFile = currentFile,
+                BytesDone = bytesDone,
+                BytesTotal = _bytesTotal,
+                EntriesDone = entriesDone,
+                EntriesTotal = _entriesTotal,
+                Percent = percent,
+                BytesPerSecond = speed,
+                EtaSeconds = eta,
+                Ratio = bytesDone > 0 ? (double)outputBytes / bytesDone : 0,
+                PowerSummary = _plan.Summary
+            };
+        }
+    }
+}
+
+public static class ArchiveErrorFormatter
+{
+    public static string Describe(Exception exception)
+    {
+        var ex = exception is AggregateException aggregate ? aggregate.GetBaseException() : exception;
+        var message = ex.Message ?? string.Empty;
+        var lower = message.ToLowerInvariant();
+
+        if (ex is OperationCanceledException)
+        {
+            return "The operation was cancelled.";
+        }
+
+        if (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return message;
+        }
+
+        if (ex is UnauthorizedAccessException)
+        {
+            return "Access was denied. Choose a different location or check file permissions.";
+        }
+
+        if (lower.Contains("password") || lower.Contains("encrypt") || lower.Contains("cryptographic") || lower.Contains("decrypt"))
+        {
+            return "This archive is encrypted, or the password is incorrect.";
+        }
+
+        if (ex is InvalidDataException)
+        {
+            return message;
+        }
+
+        if (lower.Contains("cannot determine") || lower.Contains("unsupported") || lower.Contains("invalid format") || lower.Contains("corrupt") || lower.Contains("incomplete"))
+        {
+            return "This archive is damaged, incomplete, or uses an unsupported feature.";
+        }
+
+        if (ex is IOException && lower.Contains("space"))
+        {
+            return "There is not enough free disk space to finish this operation.";
+        }
+
+        return string.IsNullOrWhiteSpace(message) ? "The operation could not be completed." : message;
+    }
+}
