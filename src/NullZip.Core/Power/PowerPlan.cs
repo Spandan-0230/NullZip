@@ -31,6 +31,12 @@ public sealed record PowerPlan(
 
     public string Summary => $"{ThreadSummary}  ·  {MemorySummary}  ·  {PriorityLabel} priority";
 
+    public string PercentLabel => $"{CpuPercent}%";
+
+    public string EfficiencyLabel => EfficiencyThrottling ? "Efficiency throttling on" : "No efficiency throttling";
+
+    public string ReservationLabel => $"Reserves {FormatBytes(ReservedMemoryBytes)} for Windows";
+
     public static string FormatBytes(long bytes)
     {
         if (bytes < 0) bytes = 0;

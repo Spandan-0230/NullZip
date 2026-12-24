@@ -1,9 +1,22 @@
 ﻿<Application x:Class="NullZip.App.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:local="clr-namespace:NullZip.App"
-             StartupUri="MainWindow.xaml">
-    <Application.Resources>
-         
-    </Application.Resources>
+             xmlns:infra="clr-namespace:NullZip.App.Infrastructure"
+             ShutdownMode="OnMainWindowClose">
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceDictionary Source="Themes/Theme.xaml"/>
+        <ResourceDictionary Source="Themes/Controls.xaml"/>
+      </ResourceDictionary.MergedDictionaries>
+
+      <infra:BoolToVisibilityConverter x:Key="BoolToVis"/>
+      <infra:BoolToVisibilityConverter x:Key="InvBoolToVis" Invert="True"/>
+      <infra:InverseBoolConverter x:Key="InverseBool"/>
+      <infra:NullToVisibilityConverter x:Key="NullToVis"/>
+      <infra:EmptyStringToVisibilityConverter x:Key="TextToVis"/>
+      <infra:EmptyStringToVisibilityConverter x:Key="EmptyTextToVis" Invert="True"/>
+      <infra:AllTrueConverter x:Key="AllTrue"/>
+    </ResourceDictionary>
+  </Application.Resources>
 </Application>

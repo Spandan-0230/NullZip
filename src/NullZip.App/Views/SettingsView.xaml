@@ -1,0 +1,273 @@
+<UserControl x:Class="NullZip.App.Views.SettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d"
+             d:DesignHeight="780" d:DesignWidth="1050"
+             FontFamily="{StaticResource NzFont}"
+             Foreground="#FFFFFF">
+  <UserControl.Resources>
+    <Style x:Key="PowerCardItem" TargetType="ListBoxItem">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource NzFocusVisual}"/>
+      <Setter Property="Margin" Value="0,0,10,0"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <Border x:Name="Bd" Background="#0B0B0B" BorderBrush="#1F1F1F" BorderThickness="1" CornerRadius="16" Padding="16,15" SnapsToDevicePixels="True">
+              <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Bd" Property="BorderBrush" Value="#4C4C4C"/>
+                <Setter TargetName="Bd" Property="Background" Value="#101010"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Bd" Property="BorderBrush" Value="#BFBFBF"/>
+              </Trigger>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="Bd" Property="BorderBrush" Value="#FFFFFF"/>
+                <Setter TargetName="Bd" Property="Background" Value="#141414"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key="PowerCardList" TargetType="ListBox">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+      <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Disabled"/>
+      <Setter Property="ItemContainerStyle" Value="{StaticResource PowerCardItem}"/>
+      <Setter Property="ItemsPanel">
+        <Setter.Value>
+          <ItemsPanelTemplate>
+            <UniformGrid Columns="4" Rows="1"/>
+          </ItemsPanelTemplate>
+        </Setter.Value>
+      </Setter>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBox">
+            <ItemsPresenter/>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </UserControl.Resources>
+
+  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+    <StackPanel Margin="36,28,36,30" MaxWidth="1180">
+
+      <!-- Header -->
+      <StackPanel>
+        <TextBlock Text="SETTINGS" Style="{StaticResource NzOverline}"/>
+        <TextBlock Text="Tune it your way." Style="{StaticResource NzPageTitle}" Margin="0,7,0,0"/>
+        <TextBlock Text="Power, defaults, motion, and privacy — every choice is saved locally on this PC." Style="{StaticResource NzMuted}" Margin="0,7,0,0"/>
+      </StackPanel>
+
+      <!-- Power Draw -->
+      <Border Background="#0A0A0A" BorderBrush="#1C1C1C" BorderThickness="1" CornerRadius="16" Padding="18,16,18,18" Margin="0,22,0,0">
+        <StackPanel>
+          <Grid Margin="2,0,2,12">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel>
+              <TextBlock Text="Power Draw" FontSize="15" FontWeight="SemiBold"/>
+              <TextBlock Text="This is only the pre-selected mode. The Power Draw prompt still appears before every single job." Style="{StaticResource NzHint}" Margin="0,4,0,0"/>
+            </StackPanel>
+            <Border Grid.Column="1" Background="#141414" BorderBrush="#2A2A2A" BorderThickness="1" CornerRadius="8" Padding="10,5" VerticalAlignment="Top">
+              <TextBlock Text="4 modes · never Realtime" FontSize="11" Foreground="#B8B8B8"/>
+            </Border>
+          </Grid>
+
+          <ListBox Style="{StaticResource PowerCardList}" ItemsSource="{Binding PowerOptions}" SelectedItem="{Binding SelectedPowerOption, Mode=TwoWay}"
+                   Margin="0,0,-10,0" AutomationProperties.Name="Default Power Draw mode">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <StackPanel>
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="{Binding Plan.PercentLabel}" FontSize="30" FontWeight="SemiBold" Foreground="#FFFFFF"/>
+                    <Grid Grid.Column="1" Width="18" Height="18" VerticalAlignment="Center">
+                      <Ellipse Width="18" Height="18" StrokeThickness="1.5">
+                        <Ellipse.Style>
+                          <Style TargetType="Ellipse">
+                            <Setter Property="Stroke" Value="#555555"/>
+                            <Setter Property="Fill" Value="Transparent"/>
+                            <Style.Triggers>
+                              <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                                <Setter Property="Stroke" Value="#FFFFFF"/>
+                                <Setter Property="Fill" Value="#FFFFFF"/>
+                              </DataTrigger>
+                            </Style.Triggers>
+                          </Style>
+                        </Ellipse.Style>
+                      </Ellipse>
+                      <Ellipse Width="7" Height="7" Fill="#000000" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Ellipse.Style>
+                          <Style TargetType="Ellipse">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                              <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                                <Setter Property="Visibility" Value="Visible"/>
+                              </DataTrigger>
+                            </Style.Triggers>
+                          </Style>
+                        </Ellipse.Style>
+                      </Ellipse>
+                    </Grid>
+                  </Grid>
+                  <TextBlock Text="{Binding Plan.Name}" FontSize="15" FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,2,0,0"/>
+                  <TextBlock Text="{Binding Plan.Tagline}" FontSize="11.5" Foreground="#8A8A8A" TextWrapping="Wrap" Margin="0,4,0,0" MinHeight="32"/>
+                  <Border Height="1" Background="#222222" Margin="0,10,0,10"/>
+                  <TextBlock Text="THREADS" FontSize="9.5" FontWeight="SemiBold" Foreground="#666666"/>
+                  <TextBlock Text="{Binding Plan.ThreadSummary}" FontSize="12" Foreground="#E0E0E0" Margin="0,2,0,7" TextWrapping="Wrap"/>
+                  <TextBlock Text="MEMORY" FontSize="9.5" FontWeight="SemiBold" Foreground="#666666"/>
+                  <TextBlock Text="{Binding Plan.MemorySummary}" FontSize="12" Foreground="#E0E0E0" Margin="0,2,0,7" TextWrapping="Wrap"/>
+                  <TextBlock Text="PRIORITY" FontSize="9.5" FontWeight="SemiBold" Foreground="#666666"/>
+                  <TextBlock Text="{Binding Plan.PriorityLabel}" FontSize="12" Foreground="#E0E0E0" Margin="0,2,0,7" TextWrapping="Wrap"/>
+                  <TextBlock Text="{Binding Plan.EfficiencyLabel}" FontSize="11" Foreground="#7C7C7C" TextWrapping="Wrap"/>
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+
+          <Border Background="#0D0D0D" BorderBrush="#1F1F1F" BorderThickness="1" CornerRadius="12" Padding="14,11" Margin="0,14,0,0">
+            <StackPanel>
+              <CheckBox Style="{StaticResource NzCheckBox}" IsChecked="{Binding RememberPowerChoice, Mode=TwoWay}" Content="Remember my choice for future jobs"/>
+              <TextBlock Text="{Binding RememberHint}" FontSize="11.5" Foreground="#8A8A8A" TextWrapping="Wrap" Margin="28,5,0,0" LineHeight="17"/>
+              <Border Height="1" Background="#1C1C1C" Margin="0,10,0,9"/>
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="SELECTED MODE" FontSize="9.5" FontWeight="SemiBold" Foreground="#666666" VerticalAlignment="Center"/>
+                <TextBlock Text="{Binding SelectedPowerDetail}" FontSize="12" Foreground="#D0D0D0" Margin="10,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+              </StackPanel>
+              <TextBlock Text="Unlimited uses every logical core with the largest safe memory budget, Above Normal priority, and no efficiency throttling. NullZip always reserves at least 2 GB or 20% of physical RAM for Windows, so it never starves the rest of your PC." FontSize="11.5" Foreground="#787878" TextWrapping="Wrap" Margin="0,7,0,0" LineHeight="17"/>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </Border>
+
+      <!-- Defaults + Behavior -->
+      <Grid Margin="0,14,0,0">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="14"/>
+          <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- Defaults -->
+        <Border Grid.Column="0" Background="#0A0A0A" BorderBrush="#1C1C1C" BorderThickness="1" CornerRadius="16" Padding="18,16">
+          <StackPanel>
+            <TextBlock Text="New archive defaults" FontSize="15" FontWeight="SemiBold"/>
+            <TextBlock Text="Used as the starting point when you open Create." Style="{StaticResource NzHint}" Margin="0,4,0,14"/>
+
+            <TextBlock Text="Format" FontSize="12" Foreground="#B0B0B0" Margin="2,0,0,6"/>
+            <ComboBox Style="{StaticResource NzComboBox}" ItemsSource="{Binding Formats}" SelectedItem="{Binding DefaultFormat, Mode=TwoWay}" DisplayMemberPath="Name" AutomationProperties.Name="Default archive format"/>
+
+            <Grid Margin="2,16,2,4">
+              <TextBlock Text="Compression level" FontSize="12" Foreground="#B0B0B0" VerticalAlignment="Center"/>
+              <TextBlock Text="{Binding DefaultCompressionLabel}" FontSize="12" FontWeight="Medium" Foreground="#FFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+            </Grid>
+            <Slider Style="{StaticResource NzSlider}" Minimum="1" Maximum="9" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding DefaultCompressionLevel, Mode=TwoWay}" Margin="2,4,2,0" AutomationProperties.Name="Default compression level"/>
+            <Grid Margin="4,0,4,0">
+              <TextBlock Text="Faster" Style="{StaticResource NzHint}" FontSize="11"/>
+              <TextBlock Text="Smaller" Style="{StaticResource NzHint}" FontSize="11" HorizontalAlignment="Right"/>
+            </Grid>
+
+            <TextBlock Text="I/O buffer size" FontSize="12" Foreground="#B0B0B0" Margin="2,14,0,6"/>
+            <ComboBox Style="{StaticResource NzComboBox}" ItemsSource="{Binding BufferOptions}" SelectedItem="{Binding SelectedBufferOption, Mode=TwoWay}" DisplayMemberPath="Label" AutomationProperties.Name="Default buffer size"/>
+            <TextBlock Text="Larger buffers can speed up very large archives at the cost of a little more memory." Style="{StaticResource NzHint}" Margin="2,8,2,0" TextWrapping="Wrap"/>
+          </StackPanel>
+        </Border>
+
+        <!-- Behavior -->
+        <Border Grid.Column="2" Background="#0A0A0A" BorderBrush="#1C1C1C" BorderThickness="1" CornerRadius="16" Padding="18,16">
+          <StackPanel>
+            <TextBlock Text="Behavior &amp; accessibility" FontSize="15" FontWeight="SemiBold"/>
+            <TextBlock Text="Small switches that make NullZip feel right on your machine." Style="{StaticResource NzHint}" Margin="0,4,0,12"/>
+
+            <CheckBox Style="{StaticResource NzSwitch}" IsChecked="{Binding ReducedMotion, Mode=TwoWay}" Margin="0,4,0,0">
+              <StackPanel Margin="0,0,12,0">
+                <TextBlock Text="Reduce motion" FontSize="13" FontWeight="Medium" Foreground="#FFFFFF"/>
+                <TextBlock Text="Turn off sheen sweeps and page fades." Style="{StaticResource NzHint}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+              </StackPanel>
+            </CheckBox>
+            <TextBlock Text="{Binding MotionNote}" FontSize="11.5" Foreground="#7A7A7A" TextWrapping="Wrap" Margin="0,5,0,0" LineHeight="17"/>
+
+            <Border Style="{StaticResource NzDivider}" Margin="0,12,0,12"/>
+
+            <CheckBox Style="{StaticResource NzSwitch}" IsChecked="{Binding OverwriteExisting, Mode=TwoWay}">
+              <StackPanel Margin="0,0,12,0">
+                <TextBlock Text="Overwrite existing files on extract" FontSize="13" FontWeight="Medium" Foreground="#FFFFFF"/>
+                <TextBlock Text="When off, existing files are skipped and kept as they are." Style="{StaticResource NzHint}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+              </StackPanel>
+            </CheckBox>
+
+            <Border Style="{StaticResource NzDivider}" Margin="0,12,0,12"/>
+
+            <CheckBox Style="{StaticResource NzSwitch}" IsChecked="{Binding PreserveTimestamps, Mode=TwoWay}">
+              <StackPanel Margin="0,0,12,0">
+                <TextBlock Text="Preserve modified timestamps" FontSize="13" FontWeight="Medium" Foreground="#FFFFFF"/>
+                <TextBlock Text="Keep original dates on extracted files and when compressing." Style="{StaticResource NzHint}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+              </StackPanel>
+            </CheckBox>
+
+            <Border Style="{StaticResource NzDivider}" Margin="0,12,0,12"/>
+
+            <CheckBox Style="{StaticResource NzSwitch}" IsChecked="{Binding ToastsEnabled, Mode=TwoWay}">
+              <StackPanel Margin="0,0,12,0">
+                <TextBlock Text="In-app notifications" FontSize="13" FontWeight="Medium" Foreground="#FFFFFF"/>
+                <TextBlock Text="Show a small confirmation when a job finishes or a choice is saved." Style="{StaticResource NzHint}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+              </StackPanel>
+            </CheckBox>
+          </StackPanel>
+        </Border>
+      </Grid>
+
+      <!-- About & data -->
+      <Border Background="#0A0A0A" BorderBrush="#1C1C1C" BorderThickness="1" CornerRadius="16" Padding="18,16" Margin="0,14,0,0">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+          </Grid.ColumnDefinitions>
+          <StackPanel Margin="2,0,20,0">
+            <StackPanel Orientation="Horizontal">
+              <Border Width="38" Height="38" CornerRadius="11" Background="#151515" BorderBrush="#262626" BorderThickness="1" VerticalAlignment="Center">
+                <Path Data="{StaticResource IconShield}" Stroke="#FFFFFF" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="17" Height="17" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              </Border>
+              <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+                <TextBlock Text="{Binding VersionText}" FontSize="15" FontWeight="SemiBold"/>
+                <TextBlock Text="{Binding LicenseText}" FontSize="12" Foreground="#9A9A9A" Margin="0,2,0,0"/>
+              </StackPanel>
+            </StackPanel>
+            <TextBlock Text="{Binding NoticesText}" Style="{StaticResource NzHint}" Margin="0,12,0,0" TextWrapping="Wrap"/>
+            <TextBlock Text="No accounts, no telemetry, no network calls. Favorites, recents, and settings live in a single JSON file on this PC." FontSize="11.5" Foreground="#7A7A7A" TextWrapping="Wrap" Margin="0,6,0,0" LineHeight="17"/>
+            <Border Background="#0D0D0D" BorderBrush="#1F1F1F" BorderThickness="1" CornerRadius="9" Padding="10,7" Margin="0,12,0,0" HorizontalAlignment="Left">
+              <TextBlock Text="{Binding SettingsPath}" FontFamily="{StaticResource NzMono}" FontSize="11" Foreground="#A8A8A8" TextTrimming="CharacterEllipsis" ToolTip="{Binding SettingsPath}"/>
+            </Border>
+          </StackPanel>
+          <StackPanel Grid.Column="1" VerticalAlignment="Center">
+            <Button Style="{StaticResource NzSecondaryButton}" Command="{Binding OpenSettingsFolderCommand}" MinWidth="170" Margin="0,0,0,8">
+              <StackPanel Orientation="Horizontal">
+                <Path Data="{StaticResource IconFolderOpen}" Stroke="#FFFFFF" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <TextBlock Text="Open settings folder"/>
+              </StackPanel>
+            </Button>
+            <Button Style="{StaticResource NzGhostButton}" Content="Reset settings to defaults" Command="{Binding ResetCommand}" MinWidth="170"/>
+          </StackPanel>
+        </Grid>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

@@ -1,0 +1,244 @@
+<UserControl x:Class="NullZip.App.Views.HomeView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d"
+             d:DesignHeight="780" d:DesignWidth="1050"
+             FontFamily="{StaticResource NzFont}"
+             Foreground="#FFFFFF">
+  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+    <StackPanel Margin="36,28,36,30" MaxWidth="1180">
+
+      <!-- Header -->
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <StackPanel>
+          <TextBlock Text="HOME" Style="{StaticResource NzOverline}"/>
+          <TextBlock Text="Good archives start here." Style="{StaticResource NzPageTitle}" Margin="0,7,0,0"/>
+          <TextBlock Text="Compress, inspect, and extract — entirely on this PC, with your power draw under control." Style="{StaticResource NzMuted}" Margin="0,7,0,0"/>
+        </StackPanel>
+        <Border Grid.Column="1" Background="#0C0C0C" BorderBrush="#1E1E1E" BorderThickness="1" CornerRadius="14" Padding="14,11" VerticalAlignment="Bottom">
+          <StackPanel Orientation="Horizontal">
+            <Border Width="34" Height="34" CornerRadius="10" Background="#171717" VerticalAlignment="Center">
+              <Path Data="{StaticResource IconBolt}" Fill="#FFFFFF" Width="14" Height="14" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <StackPanel Margin="11,0,4,0" VerticalAlignment="Center">
+              <TextBlock Text="DEFAULT POWER DRAW" Style="{StaticResource NzOverline}" FontSize="9.5"/>
+              <TextBlock Text="{Binding PowerDefaultText}" FontSize="12.5" FontWeight="Medium" Foreground="#EFEFEF" Margin="0,3,0,0"/>
+              <TextBlock Text="You choose before every single job." Style="{StaticResource NzHint}" FontSize="11" Margin="0,2,0,0"/>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+      </Grid>
+
+      <!-- Drop zone -->
+      <Grid Margin="0,24,0,0" Height="212">
+        <Rectangle RadiusX="20" RadiusY="20" Fill="#080808" Stroke="#2B2B2B" StrokeThickness="1.2" StrokeDashArray="5 5"/>
+        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+          <Border Width="52" Height="52" CornerRadius="16" Background="#121212" BorderBrush="#262626" BorderThickness="1" HorizontalAlignment="Center">
+            <Path Data="{StaticResource IconExtract}" Stroke="#FFFFFF" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="22" Height="22" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <TextBlock Text="Drop files or an archive here" FontSize="19" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,14,0,0"/>
+          <TextBlock Text="An archive opens in Browse. Files and folders start a new archive." FontSize="12.5" Foreground="#8C8C8C" HorizontalAlignment="Center" Margin="0,5,0,0"/>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,16,0,0">
+            <Button Style="{StaticResource NzPrimaryButton}" Command="{Binding OpenArchiveCommand}" MinWidth="140" Margin="0,0,10,0">
+              <StackPanel Orientation="Horizontal">
+                <Path Data="{StaticResource IconFolderOpen}" Stroke="#000000" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <TextBlock Text="Open archive" VerticalAlignment="Center"/>
+              </StackPanel>
+            </Button>
+            <Button Style="{StaticResource NzSecondaryButton}" Command="{Binding CreateArchiveCommand}" MinWidth="140">
+              <StackPanel Orientation="Horizontal">
+                <Path Data="{StaticResource IconArchive}" Stroke="#FFFFFF" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <TextBlock Text="Create archive" VerticalAlignment="Center"/>
+              </StackPanel>
+            </Button>
+          </StackPanel>
+        </StackPanel>
+      </Grid>
+
+      <!-- Quick actions -->
+      <UniformGrid Columns="3" Margin="0,16,0,0">
+        <Button Style="{StaticResource NzActionCard}" Command="{Binding OpenArchiveCommand}" Margin="0,0,10,0" AutomationProperties.Name="Open archive">
+          <StackPanel>
+            <Grid>
+              <Border Width="38" Height="38" CornerRadius="11" Background="#171717" HorizontalAlignment="Left">
+                <Path Data="{StaticResource IconFolderOpen}" Stroke="#FFFFFF" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="17" Height="17" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              </Border>
+              <Border HorizontalAlignment="Right" VerticalAlignment="Top" Background="#111111" BorderBrush="#272727" BorderThickness="1" CornerRadius="6" Padding="6,2">
+                <TextBlock Text="Ctrl O" FontSize="9.5" Foreground="#7E7E7E" FontWeight="Medium"/>
+              </Border>
+            </Grid>
+            <TextBlock Text="Open archive" FontSize="15" FontWeight="SemiBold" Margin="0,14,0,0"/>
+            <TextBlock Text="Inspect entries, test integrity, and extract exactly what you need." Style="{StaticResource NzHint}" FontSize="12" TextWrapping="Wrap" Margin="0,5,0,0" LineHeight="18"/>
+            <TextBlock Text="Browse archives  →" FontSize="12" FontWeight="Medium" Foreground="#E0E0E0" Margin="0,12,0,0"/>
+          </StackPanel>
+        </Button>
+        <Button Style="{StaticResource NzActionCard}" Command="{Binding ExtractArchiveCommand}" Margin="5,0,5,0" AutomationProperties.Name="Extract archive">
+          <StackPanel>
+            <Border Width="38" Height="38" CornerRadius="11" Background="#171717" HorizontalAlignment="Left">
+              <Path Data="{StaticResource IconExtract}" Stroke="#FFFFFF" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="17" Height="17" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <TextBlock Text="Extract archive" FontSize="15" FontWeight="SemiBold" Margin="0,14,0,0"/>
+            <TextBlock Text="Pick an archive and a destination. Safe paths only, with Power Draw first." Style="{StaticResource NzHint}" FontSize="12" TextWrapping="Wrap" Margin="0,5,0,0" LineHeight="18"/>
+            <TextBlock Text="Choose archive  →" FontSize="12" FontWeight="Medium" Foreground="#E0E0E0" Margin="0,12,0,0"/>
+          </StackPanel>
+        </Button>
+        <Button Style="{StaticResource NzActionCard}" Command="{Binding CreateArchiveCommand}" Margin="10,0,0,0" AutomationProperties.Name="Create archive">
+          <StackPanel>
+            <Grid>
+              <Border Width="38" Height="38" CornerRadius="11" Background="#171717" HorizontalAlignment="Left">
+                <Path Data="{StaticResource IconArchive}" Stroke="#FFFFFF" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="17" Height="17" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              </Border>
+              <Border HorizontalAlignment="Right" VerticalAlignment="Top" Background="#111111" BorderBrush="#272727" BorderThickness="1" CornerRadius="6" Padding="6,2">
+                <TextBlock Text="Ctrl N" FontSize="9.5" Foreground="#7E7E7E" FontWeight="Medium"/>
+              </Border>
+            </Grid>
+            <TextBlock Text="Create archive" FontSize="15" FontWeight="SemiBold" Margin="0,14,0,0"/>
+            <TextBlock Text="7z, ZIP, TAR, TAR.GZ, TAR.BZ2, or GZip with a compression level you control." Style="{StaticResource NzHint}" FontSize="12" TextWrapping="Wrap" Margin="0,5,0,0" LineHeight="18"/>
+            <TextBlock Text="Start compressing  →" FontSize="12" FontWeight="Medium" Foreground="#E0E0E0" Margin="0,12,0,0"/>
+          </StackPanel>
+        </Button>
+      </UniformGrid>
+
+      <!-- Library -->
+      <Grid Margin="0,18,0,0">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="3*"/>
+          <ColumnDefinition Width="16"/>
+          <ColumnDefinition Width="2*"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- Recents -->
+        <Border Grid.Column="0" Background="#0A0A0A" BorderBrush="#1C1C1C" BorderThickness="1" CornerRadius="16" Padding="18,16">
+          <StackPanel>
+            <Grid Margin="2,0,2,10">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="Recents" FontSize="15" FontWeight="SemiBold"/>
+                <Border Background="#151515" CornerRadius="7" Padding="7,2" Margin="9,0,0,0" VerticalAlignment="Center" Visibility="{Binding HasRecents, Converter={StaticResource BoolToVis}}">
+                  <TextBlock Text="{Binding RecentCountText}" FontSize="10.5" Foreground="#9A9A9A"/>
+                </Border>
+              </StackPanel>
+              <Button Grid.Column="1" Style="{StaticResource NzGhostButton}" Content="Clear" FontSize="12" MinHeight="28" Padding="10,0"
+                      Command="{Binding ClearRecentsCommand}" Visibility="{Binding HasRecents, Converter={StaticResource BoolToVis}}"/>
+            </Grid>
+
+            <ItemsControl ItemsSource="{Binding Recents}" Visibility="{Binding HasRecents, Converter={StaticResource BoolToVis}}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Button Style="{StaticResource NzGhostButton}" HorizontalContentAlignment="Stretch" Padding="9,9" MinHeight="0" Margin="0,1"
+                          Command="{Binding DataContext.OpenRecentCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding Path}">
+                    <Grid>
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                      </Grid.ColumnDefinitions>
+                      <Border Width="34" Height="34" CornerRadius="10" Background="#151515" VerticalAlignment="Center">
+                        <Path Data="{StaticResource IconArchive}" Stroke="#D8D8D8" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="15" Height="15" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                      </Border>
+                      <StackPanel Grid.Column="1" Margin="11,0,10,0" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="Medium" Foreground="#FFFFFF" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding Folder}" FontSize="11" Foreground="#757575" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                      </StackPanel>
+                      <Border Grid.Column="2" Background="#131313" BorderBrush="#242424" BorderThickness="1" CornerRadius="6" Padding="6,2" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding FormatLabel}" FontSize="9.5" FontWeight="SemiBold" Foreground="#9A9A9A"/>
+                      </Border>
+                      <TextBlock Grid.Column="3" Text="{Binding SizeText}" FontSize="11.5" Foreground="#8A8A8A" VerticalAlignment="Center" Margin="12,0,6,0"/>
+                      <Path Grid.Column="4" Data="{StaticResource IconChevronRight}" Stroke="#5E5E5E" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="11" Height="11" Stretch="Uniform" VerticalAlignment="Center"/>
+                    </Grid>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <StackPanel Visibility="{Binding HasRecents, Converter={StaticResource InvBoolToVis}}" HorizontalAlignment="Center" Margin="0,26,0,22">
+              <Border Width="42" Height="42" CornerRadius="13" Background="#121212" HorizontalAlignment="Center">
+                <Path Data="{StaticResource IconClock}" Stroke="#8A8A8A" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="18" Height="18" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              </Border>
+              <TextBlock Text="No recent archives yet" FontSize="13" FontWeight="Medium" Foreground="#C8C8C8" HorizontalAlignment="Center" Margin="0,12,0,0"/>
+              <TextBlock Text="Archives you open or create will appear here." Style="{StaticResource NzHint}" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+
+        <!-- Favorites -->
+        <Border Grid.Column="2" Background="#0A0A0A" BorderBrush="#1C1C1C" BorderThickness="1" CornerRadius="16" Padding="18,16">
+          <StackPanel>
+            <Grid Margin="2,0,2,10">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="Pinned" FontSize="15" FontWeight="SemiBold"/>
+                <Border Background="#151515" CornerRadius="7" Padding="7,2" Margin="9,0,0,0" VerticalAlignment="Center" Visibility="{Binding HasFavorites, Converter={StaticResource BoolToVis}}">
+                  <TextBlock Text="{Binding FavoriteCountText}" FontSize="10.5" Foreground="#9A9A9A"/>
+                </Border>
+              </StackPanel>
+            </Grid>
+
+            <ItemsControl ItemsSource="{Binding Favorites}" Visibility="{Binding HasFavorites, Converter={StaticResource BoolToVis}}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Grid Margin="0,1">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Button Grid.Column="0" Style="{StaticResource NzGhostButton}" HorizontalContentAlignment="Stretch" Padding="9,9" MinHeight="0"
+                            Command="{Binding DataContext.OpenFavoriteCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding Path}">
+                      <Grid>
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="Auto"/>
+                          <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Border Width="34" Height="34" CornerRadius="10" Background="#151515" VerticalAlignment="Center">
+                          <Path Data="{StaticResource IconStar}" Stroke="#E8E8E8" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="15" Height="15" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <StackPanel Grid.Column="1" Margin="11,0,6,0" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="Medium" Foreground="#FFFFFF" TextTrimming="CharacterEllipsis"/>
+                          <TextBlock Text="{Binding Folder}" FontSize="11" Foreground="#757575" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                        </StackPanel>
+                      </Grid>
+                    </Button>
+                    <Button Grid.Column="1" Style="{StaticResource NzIconButton}" Width="30" Height="30" VerticalAlignment="Center"
+                            Command="{Binding DataContext.UnpinCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding Path}" ToolTip="Unpin" AutomationProperties.Name="Unpin archive">
+                      <Path Data="{StaticResource IconClose}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" StrokeStartLineCap="Round" Width="10" Height="10" Stretch="Uniform"/>
+                    </Button>
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <StackPanel Visibility="{Binding HasFavorites, Converter={StaticResource InvBoolToVis}}" HorizontalAlignment="Center" Margin="0,26,0,22">
+              <Border Width="42" Height="42" CornerRadius="13" Background="#121212" HorizontalAlignment="Center">
+                <Path Data="{StaticResource IconStar}" Stroke="#8A8A8A" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="18" Height="18" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              </Border>
+              <TextBlock Text="No pinned archives" FontSize="13" FontWeight="Medium" Foreground="#C8C8C8" HorizontalAlignment="Center" Margin="0,12,0,0"/>
+              <TextBlock Text="Open an archive and tap the star to keep it close." Style="{StaticResource NzHint}" HorizontalAlignment="Center" Margin="0,4,0,0" TextWrapping="Wrap" TextAlignment="Center"/>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+      </Grid>
+
+      <!-- Privacy strip -->
+      <Border Background="#080808" BorderBrush="#171717" BorderThickness="1" CornerRadius="12" Padding="14,10" Margin="0,16,0,0">
+        <StackPanel Orientation="Horizontal">
+          <Path Data="{StaticResource IconShield}" Stroke="#8A8A8A" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="15" Height="15" Stretch="Uniform" VerticalAlignment="Center"/>
+          <TextBlock Text="Private by design — no accounts, no telemetry, no cloud. Your files never leave this machine." FontSize="12" Foreground="#8A8A8A" Margin="10,0,0,0" VerticalAlignment="Center"/>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

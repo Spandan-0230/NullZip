@@ -524,12 +524,12 @@ public sealed class ArchiveEngine
             return true;
         }
 
-        if (selection.Contains(key))
+        var trimmed = key.Replace('\\', '/').TrimEnd('/');
+        if (selection.Contains(key) || selection.Contains(trimmed))
         {
             return true;
         }
 
-        var trimmed = key.Replace('\\', '/').TrimEnd('/');
         foreach (var selected in selection)
         {
             var root = selected.Replace('\\', '/').TrimEnd('/');
@@ -757,6 +757,14 @@ public sealed class ArchiveEngine
 
 public static class ArchiveErrorFormatter
 {
+    public static bool IsPasswordRelated(Exception exception)
+    {
+        var ex = exception is AggregateException aggregate ? aggregate.GetBaseException() : exception;
+        var lower = (ex.Message ?? string.Empty).ToLowerInvariant();
+        return lower.Contains("password") || lower.Contains("encrypt") || lower.Contains("cryptographic") ||
+               lower.Contains("decrypt") || lower.Contains("crypt") || lower.Contains("bad password");
+    }
+
     public static string Describe(Exception exception)
     {
         var ex = exception is AggregateException aggregate ? aggregate.GetBaseException() : exception;

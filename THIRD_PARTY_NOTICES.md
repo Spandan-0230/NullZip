@@ -12,6 +12,8 @@ those components only.
 - NuGet package: `SharpCompress` (MIT)
 - Use: archive format reading, extraction, and creation
 
+### SharpCompress license text
+
 ```text
 The MIT License (MIT)
 
@@ -36,3 +38,11 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Inter
+
+- Project: https://github.com/rsms/inter
+- Version: 4.1
+- License: SIL Open Font License 1.1
+- Use: UI typography (bundled font files in `src/NullZip.App/Assets/Fonts`)
+- Full license text: `src/NullZip.App/Assets/Fonts/Inter-LICENSE.txt`

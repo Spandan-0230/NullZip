@@ -12,6 +12,10 @@
   <ItemGroup>
     <ProjectReference Include="..\NullZip.Core\NullZip.Core.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Resource Include="Assets\Fonts\*.ttf" />
+    <None Update="Assets\Fonts\Inter-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
   <Target Name="BuildWorker" BeforeTargets="Build">
     <MSBuild Projects="..\NullZip.Worker\NullZip.Worker.csproj" Targets="Build" Properties="Configuration=$(Configuration)" />
   </Target>

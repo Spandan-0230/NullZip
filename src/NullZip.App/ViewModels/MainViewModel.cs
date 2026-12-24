@@ -1,0 +1,450 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.IO;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using NullZip.App.Infrastructure;
+using NullZip.App.Services;
+using NullZip.App.Views;
+
+namespace NullZip.App.ViewModels;
+
+public enum NavPage
+{
+    Home,
+    Create,
+    Browse,
+    Queue,
+    Settings
+}
+
+public sealed class PaletteCommand
+{
+    public required string Title { get; init; }
+    public string Subtitle { get; init; } = string.Empty;
+    public string Group { get; init; } = string.Empty;
+    public string Keywords { get; init; } = string.Empty;
+    public Geometry? Icon { get; init; }
+    public required Action Action { get; init; }
+    public string SearchBlob => $"{Title} {Subtitle} {Group} {Keywords}".ToLowerInvariant();
+}
+
+public sealed class MainViewModel : ObservableObject
+{
+    private readonly DispatcherTimer _toastTimer;
+    private object _currentPage;
+    private NavPage _currentSection = NavPage.Home;
+    private bool _isPaletteOpen;
+    private string _paletteQuery = string.Empty;
+    private PaletteCommand? _selectedPaletteCommand;
+    private bool _isToastVisible;
+    private string _toastTitle = string.Empty;
+    private string _toastMessage = string.Empty;
+    private string _toastGlyphKey = "IconCheck";
+
+    private JobItem? _watchedJob;
+    private bool _hasActiveJob;
+    private bool _hasQueueBadge;
+    private int _queueBadgeCount;
+    private string _sidebarJobTitle = "Engine ready";
+    private string _sidebarJobSubtitle = "Idle · waiting for work";
+    private double _sidebarPercent;
+    private string _sidebarPercentText = string.Empty;
+    private bool _sidebarPaused;
+    private bool _sidebarAnimating;
+
+    private List<PaletteCommand> _allPaletteCommands = [];
+    private readonly ICommand _dismissToastCommand;
+
+    public MainViewModel()
+    {
+        _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _toastTimer.Tick += (_, _) =>
+        {
+            _toastTimer.Stop();
+            IsToastVisible = false;
+        };
+
+        _dismissToastCommand = new RelayCommand(() =>
+        {
+            _toastTimer.Stop();
+            IsToastVisible = false;
+        });
+
+        Home = new HomeViewModel(this);
+        Create = new CreateViewModel(this);
+        Browse = new BrowseViewModel(this);
+        Queue = new QueueViewModel(this);
+        SettingsVm = new SettingsViewModel(this);
+
+        _currentPage = Home;
+
+        AppServices.Jobs.StateChanged += OnJobsStateChanged;
+        AppServices.Jobs.JobFinished += OnJobFinished;
+        AppServices.SettingsChanged += OnSettingsChanged;
+
+        RefreshJobStatus();
+    }
+
+    public AppSettings Settings => AppServices.Settings;
+    public JobManager Jobs => AppServices.Jobs;
+
+    public HomeViewModel Home { get; }
+    public CreateViewModel Create { get; }
+    public BrowseViewModel Browse { get; }
+    public QueueViewModel Queue { get; }
+    public SettingsViewModel SettingsVm { get; }
+
+    public event Action? NavigationChanged;
+    public event Action? PaletteOpened;
+
+    public object CurrentPage
+    {
+        get => _currentPage;
+        private set => Set(ref _currentPage, value);
+    }
+
+    public NavPage CurrentSection
+    {
+        get => _currentSection;
+        private set => Set(ref _currentSection, value);
+    }
+
+    public bool MotionEnabled => !Settings.ReducedMotion && SystemParameters.ClientAreaAnimation;
+
+    // ----- Sidebar status -----
+    public bool HasActiveJob { get => _hasActiveJob; private set => Set(ref _hasActiveJob, value); }
+    public bool HasQueueBadge { get => _hasQueueBadge; private set => Set(ref _hasQueueBadge, value); }
+    public int QueueBadgeCount { get => _queueBadgeCount; private set => Set(ref _queueBadgeCount, value); }
+    public string SidebarJobTitle { get => _sidebarJobTitle; private set => Set(ref _sidebarJobTitle, value); }
+    public string SidebarJobSubtitle { get => _sidebarJobSubtitle; private set => Set(ref _sidebarJobSubtitle, value); }
+    public double SidebarPercent { get => _sidebarPercent; private set => Set(ref _sidebarPercent, value); }
+    public string SidebarPercentText { get => _sidebarPercentText; private set => Set(ref _sidebarPercentText, value); }
+    public bool SidebarPaused { get => _sidebarPaused; private set => Set(ref _sidebarPaused, value); }
+    public bool SidebarAnimating { get => _sidebarAnimating; private set => Set(ref _sidebarAnimating, value); }
+
+    // ----- Toast -----
+    public bool IsToastVisible { get => _isToastVisible; private set => Set(ref _isToastVisible, value); }
+    public string ToastTitle { get => _toastTitle; private set => Set(ref _toastTitle, value); }
+    public string ToastMessage { get => _toastMessage; private set => Set(ref _toastMessage, value); }
+    public string ToastGlyphKey { get => _toastGlyphKey; private set { if (Set(ref _toastGlyphKey, value)) Raise(nameof(ToastGlyph)); } }
+    public Geometry? ToastGlyph => TryFindGeometry(ToastGlyphKey);
+
+    // ----- Command palette -----
+    public bool IsPaletteOpen
+    {
+        get => _isPaletteOpen;
+        private set => Set(ref _isPaletteOpen, value);
+    }
+
+    public string PaletteQuery
+    {
+        get => _paletteQuery;
+        set
+        {
+            if (Set(ref _paletteQuery, value ?? string.Empty))
+            {
+                ApplyPaletteFilter();
+            }
+        }
+    }
+
+    public ObservableCollection<PaletteCommand> FilteredCommands { get; } = [];
+
+    public bool HasPaletteResults => FilteredCommands.Count > 0;
+
+    public PaletteCommand? SelectedPaletteCommand
+    {
+        get => _selectedPaletteCommand;
+        set => Set(ref _selectedPaletteCommand, value);
+    }
+
+    public ICommand DismissToastCommand => _dismissToastCommand;
+
+    public ICommand OpenPaletteCommand => new RelayCommand(OpenPalette);
+    public ICommand ClosePaletteCommand => new RelayCommand(ClosePalette);
+
+    public void Navigate(NavPage page)
+    {
+        var target = GetPage(page);
+        CurrentSection = page;
+        if (!ReferenceEquals(CurrentPage, target))
+        {
+            CurrentPage = target;
+        }
+
+        if (page == NavPage.Home)
+        {
+            Home.Refresh();
+        }
+        else if (page == NavPage.Settings)
+        {
+            SettingsVm.Refresh();
+        }
+        else if (page == NavPage.Queue)
+        {
+            Queue.Refresh();
+        }
+
+        Raise(nameof(CurrentSection));
+        NavigationChanged?.Invoke();
+    }
+
+    public void NavigateHome() => Navigate(NavPage.Home);
+
+    public async Task OpenArchiveInBrowseAsync(string path)
+    {
+        Navigate(NavPage.Browse);
+        await Browse.OpenArchiveAsync(path);
+    }
+
+    public void ShowToast(string title, string message, string glyphKey = "IconCheck")
+    {
+        if (!Settings.ToastsEnabled)
+        {
+            return;
+        }
+
+        ToastTitle = title;
+        ToastMessage = message;
+        ToastGlyphKey = glyphKey;
+        IsToastVisible = true;
+        _toastTimer.Stop();
+        _toastTimer.Start();
+    }
+
+    public void OpenPalette()
+    {
+        BuildPaletteCommands();
+        PaletteQuery = string.Empty;
+        ApplyPaletteFilter();
+        IsPaletteOpen = true;
+        PaletteOpened?.Invoke();
+    }
+
+    public void ClosePalette()
+    {
+        IsPaletteOpen = false;
+        PaletteQuery = string.Empty;
+    }
+
+    public void MovePaletteSelection(int delta)
+    {
+        if (FilteredCommands.Count == 0)
+        {
+            SelectedPaletteCommand = null;
+            return;
+        }
+
+        var index = SelectedPaletteCommand is null ? -1 : FilteredCommands.IndexOf(SelectedPaletteCommand);
+        index = Math.Clamp(index + delta, 0, FilteredCommands.Count - 1);
+        SelectedPaletteCommand = FilteredCommands[index];
+    }
+
+    public void ExecutePaletteSelection()
+    {
+        var command = SelectedPaletteCommand ?? FilteredCommands.FirstOrDefault();
+        if (command is null)
+        {
+            return;
+        }
+
+        ClosePalette();
+        command.Action();
+    }
+
+    private void ApplyPaletteFilter()
+    {
+        var tokens = PaletteQuery.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var matches = _allPaletteCommands
+            .Where(c => tokens.All(t => c.SearchBlob.Contains(t, StringComparison.OrdinalIgnoreCase)))
+            .Take(24)
+            .ToList();
+
+        FilteredCommands.Clear();
+        foreach (var command in matches)
+        {
+            FilteredCommands.Add(command);
+        }
+
+        SelectedPaletteCommand = FilteredCommands.FirstOrDefault();
+        Raise(nameof(HasPaletteResults));
+    }
+
+    private void BuildPaletteCommands()
+    {
+        var commands = new List<PaletteCommand>
+        {
+            new() { Title = "Go to Home", Subtitle = "Dashboard, recents, and quick actions", Group = "Navigate", Icon = FindGeometry("IconHome"), Keywords = "dashboard start", Action = () => Navigate(NavPage.Home) },
+            new() { Title = "Create archive", Subtitle = "Compress files and folders", Group = "Navigate", Icon = FindGeometry("IconArchive"), Keywords = "compress zip 7z new", Action = () => Navigate(NavPage.Create) },
+            new() { Title = "Browse archive", Subtitle = "Inspect and extract archive contents", Group = "Navigate", Icon = FindGeometry("IconFolderOpen"), Keywords = "open zip 7z rar extract", Action = () => Navigate(NavPage.Browse) },
+            new() { Title = "Open job queue", Subtitle = "Monitor, pause, resume, or cancel jobs", Group = "Navigate", Icon = FindGeometry("IconQueue"), Keywords = "jobs progress", Action = () => Navigate(NavPage.Queue) },
+            new() { Title = "Open settings", Subtitle = "Power Draw, defaults, motion, and privacy", Group = "Navigate", Icon = FindGeometry("IconSettings"), Keywords = "preferences options", Action = () => Navigate(NavPage.Settings) },
+            new() { Title = "Open archive…", Subtitle = "Choose an archive to inspect", Group = "Actions", Icon = FindGeometry("IconFolderOpen"), Keywords = "file picker browse", Action = () => Home.OpenArchiveCommand.Execute(null) },
+            new() { Title = "Extract archive…", Subtitle = "Pick an archive and destination folder", Group = "Actions", Icon = FindGeometry("IconExtract"), Keywords = "unzip unpack", Action = () => Home.ExtractArchiveCommand.Execute(null) },
+            new() { Title = "Add files to a new archive…", Subtitle = "Start a compression job", Group = "Actions", Icon = FindGeometry("IconPlus"), Keywords = "compress new", Action = () => { Navigate(NavPage.Create); Create.AddFilesCommand.Execute(null); } },
+            new() { Title = "Add folder to a new archive…", Subtitle = "Start a compression job from a folder", Group = "Actions", Icon = FindGeometry("IconFolder"), Keywords = "compress directory", Action = () => { Navigate(NavPage.Create); Create.AddFolderCommand.Execute(null); } },
+            new() { Title = "Clear finished jobs", Subtitle = "Remove completed, failed, and cancelled jobs from the queue", Group = "Actions", Icon = FindGeometry("IconTrash"), Keywords = "clean queue", Action = () => AppServices.Jobs.ClearFinished() },
+            new() { Title = Settings.ReducedMotion ? "Enable animations" : "Reduce motion", Subtitle = "Toggle sheen and page transition animations", Group = "Actions", Icon = FindGeometry("IconBolt"), Keywords = "accessibility animation", Action = () =>
+                {
+                    Settings.ReducedMotion = !Settings.ReducedMotion;
+                    AppServices.SaveSettings();
+                    ShowToast(Settings.ReducedMotion ? "Reduced motion on" : "Reduced motion off", "Animations updated", "IconCheck");
+                } },
+            new() { Title = "Open settings folder", Subtitle = SettingsStore.DirectoryPath, Group = "Actions", Icon = FindGeometry("IconSettings"), Keywords = "appdata config", Action = () => SettingsVm.OpenSettingsFolder() }
+        };
+
+        foreach (var recent in Settings.RecentArchives.Where(File.Exists).Take(6))
+        {
+            var path = recent;
+            commands.Add(new PaletteCommand
+            {
+                Title = "Open " + Path.GetFileName(path),
+                Subtitle = Path.GetDirectoryName(path) ?? string.Empty,
+                Group = "Recent",
+                Icon = FindGeometry("IconClock"),
+                Keywords = "recent history " + path,
+                Action = () => _ = OpenArchiveInBrowseAsync(path)
+            });
+        }
+
+        foreach (var favorite in Settings.Favorites.Where(File.Exists).Take(6))
+        {
+            var path = favorite;
+            commands.Add(new PaletteCommand
+            {
+                Title = "Open pinned " + Path.GetFileName(path),
+                Subtitle = Path.GetDirectoryName(path) ?? string.Empty,
+                Group = "Favorites",
+                Icon = FindGeometry("IconStar"),
+                Keywords = "favorite pinned " + path,
+                Action = () => _ = OpenArchiveInBrowseAsync(path)
+            });
+        }
+
+        _allPaletteCommands = commands;
+    }
+
+    private object GetPage(NavPage page) => page switch
+    {
+        NavPage.Home => Home,
+        NavPage.Create => Create,
+        NavPage.Browse => Browse,
+        NavPage.Queue => Queue,
+        NavPage.Settings => SettingsVm,
+        _ => Home
+    };
+
+    private void OnJobsStateChanged()
+    {
+        RefreshJobStatus();
+    }
+
+    private void OnJobFinished(JobItem job)
+    {
+        if (job.Status == JobStatus.Completed)
+        {
+            ShowToast("Job complete", $"{job.Title} · {job.ProgressSummary}", "IconCheck");
+        }
+        else if (job.Status == JobStatus.Failed)
+        {
+            ShowToast("Job failed", $"{job.Title} · {job.Message}", "IconInfo");
+        }
+        else
+        {
+            ShowToast("Job cancelled", job.Title, "IconInfo");
+        }
+    }
+
+    private void OnSettingsChanged()
+    {
+        Raise(nameof(MotionEnabled));
+        if (!Settings.ToastsEnabled)
+        {
+            _toastTimer.Stop();
+            IsToastVisible = false;
+        }
+        RefreshJobStatus();
+    }
+
+    private void RefreshJobStatus()
+    {
+        var jobs = AppServices.Jobs.Jobs;
+        var active = jobs.FirstOrDefault(j => j.IsActive) ?? jobs.FirstOrDefault(j => j.IsQueued);
+        if (!ReferenceEquals(_watchedJob, active))
+        {
+            if (_watchedJob is not null)
+            {
+                _watchedJob.PropertyChanged -= OnWatchedJobChanged;
+            }
+            _watchedJob = active;
+            if (_watchedJob is not null)
+            {
+                _watchedJob.PropertyChanged += OnWatchedJobChanged;
+            }
+        }
+
+        var pending = jobs.Count(j => j.IsActive || j.IsQueued);
+        HasQueueBadge = pending > 0;
+        QueueBadgeCount = pending;
+
+        HasActiveJob = active is not null;
+        if (active is null)
+        {
+            SidebarJobTitle = "Engine ready";
+            SidebarJobSubtitle = "Idle · waiting for work";
+            SidebarPercent = 0;
+            SidebarPercentText = string.Empty;
+            SidebarPaused = false;
+            SidebarAnimating = false;
+        }
+        else
+        {
+            SidebarJobTitle = active.Title;
+            SidebarPaused = active.Status == JobStatus.Paused;
+            SidebarPercent = active.Percent;
+            SidebarPercentText = active.PercentText;
+            SidebarJobSubtitle = active.Status switch
+            {
+                JobStatus.Queued => "Queued",
+                JobStatus.Paused => "Paused",
+                _ => string.IsNullOrWhiteSpace(active.Phase) ? "Starting" : active.Phase
+            };
+            SidebarAnimating = MotionEnabled && active.Status == JobStatus.Running;
+        }
+    }
+
+    private void OnWatchedJobChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_watchedJob is null)
+        {
+            return;
+        }
+
+        SidebarPercent = _watchedJob.Percent;
+        SidebarPercentText = _watchedJob.PercentText;
+        SidebarJobSubtitle = _watchedJob.Status switch
+        {
+            JobStatus.Queued => "Queued",
+            JobStatus.Paused => "Paused",
+            JobStatus.Running => string.IsNullOrWhiteSpace(_watchedJob.Phase) ? "Starting" : _watchedJob.Phase,
+            _ => _watchedJob.StatusLabel
+        };
+        SidebarPaused = _watchedJob.Status == JobStatus.Paused;
+        SidebarAnimating = MotionEnabled && _watchedJob.Status == JobStatus.Running;
+    }
+
+    private static Geometry? FindGeometry(string key) => TryFindGeometry(key);
+
+    private static Geometry? TryFindGeometry(string key) =>
+        Application.Current?.TryFindResource(key) as Geometry;
+
+    public void Shutdown()
+    {
+        _toastTimer.Stop();
+        AppServices.Jobs.Shutdown();
+        AppServices.SaveSettings();
+    }
+}
