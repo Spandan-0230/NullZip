@@ -1,0 +1,30 @@
+# Build output
+bin/
+obj/
+publish/
+artifacts/
+*.user
+*.suo
+*.cache
+
+# Visual Studio / IDE
+.vs/
+.idea/
+.vscode/
+*.DotSettings.user
+
+# Test output and coverage
+TestResults/
+coverage/
+*.trx
+*.coverage
+*.coveragexml
+
+# OS files
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Local logs and temporary archives
+*.log
+.tmp/
