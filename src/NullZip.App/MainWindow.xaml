@@ -9,6 +9,7 @@
         xmlns:views="clr-namespace:NullZip.App.Views"
         mc:Ignorable="d"
         Title="NullZip"
+        Icon="Assets/nullzip.ico"
         Width="1260" Height="820"
         MinWidth="1060" MinHeight="700"
         WindowStartupLocation="CenterScreen"
