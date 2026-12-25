@@ -20,6 +20,7 @@ public sealed class AppSettings
     public List<string> Favorites { get; set; } = [];
     public List<string> RecentArchives { get; set; } = [];
     public List<string> RecentLocations { get; set; } = [];
+    public List<string> ChecksumAlgorithms { get; set; } = [];
 
     public PowerMode ResolveDefaultPowerMode()
     {

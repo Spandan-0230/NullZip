@@ -1,0 +1,524 @@
+<UserControl x:Class="NullZip.App.Views.ToolsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:controls="clr-namespace:NullZip.App.Controls"
+             mc:Ignorable="d"
+             d:DesignHeight="780" d:DesignWidth="1050"
+             FontFamily="{StaticResource NzFont}"
+             Foreground="#FFFFFF">
+  <UserControl.Resources>
+    <!-- Toggle chip used for checksum algorithms -->
+    <Style x:Key="NzAlgorithmChip" TargetType="CheckBox">
+      <Setter Property="FontFamily" Value="{StaticResource NzFont}"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="FontWeight" Value="Medium"/>
+      <Setter Property="Foreground" Value="#D2D2D2"/>
+      <Setter Property="Background" Value="#0D0D0D"/>
+      <Setter Property="BorderBrush" Value="#282828"/>
+      <Setter Property="Padding" Value="9,5"/>
+      <Setter Property="Margin" Value="0,0,6,6"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource NzFocusVisual}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="1" CornerRadius="9" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Grid Width="10" Height="10" VerticalAlignment="Center" Margin="0,0,6,0">
+                  <Path x:Name="Plus" Data="{StaticResource IconPlus}" Stroke="#8A8A8A" StrokeThickness="1.8"
+                        StrokeStartLineCap="Round" Width="10" Height="10" Stretch="Uniform"/>
+                  <Path x:Name="Check" Data="{StaticResource IconCheck}" Stroke="#000000" StrokeThickness="2"
+                        StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                        Width="10" Height="10" Stretch="Uniform" Visibility="Collapsed"/>
+                </Grid>
+                <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="False"/>
+              </StackPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="#161616"/>
+                <Setter TargetName="Bd" Property="BorderBrush" Value="#555555"/>
+                <Setter Property="Foreground" Value="#FFFFFF"/>
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="#FFFFFF"/>
+                <Setter TargetName="Bd" Property="BorderBrush" Value="#FFFFFF"/>
+                <Setter Property="Foreground" Value="#000000"/>
+                <Setter TargetName="Plus" Property="Visibility" Value="Collapsed"/>
+                <Setter TargetName="Check" Property="Visibility" Value="Visible"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.45"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </UserControl.Resources>
+
+  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+    <StackPanel Margin="36,28,36,30" MaxWidth="1180">
+
+      <!-- Header -->
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <StackPanel>
+          <TextBlock Text="TOOLKIT" Style="{StaticResource NzOverline}"/>
+          <TextBlock Text="Know the sum." Style="{StaticResource NzPageTitle}" Margin="0,7,0,0"/>
+          <TextBlock Text="Compute checksums locally in one streaming pass per file. Nothing is uploaded and nothing is modified." Style="{StaticResource NzMuted}" Margin="0,7,0,0"/>
+        </StackPanel>
+        <Border Grid.Column="1" VerticalAlignment="Bottom" Background="#0E0E0E" BorderBrush="#242424" BorderThickness="1" CornerRadius="10" Padding="12,7" Margin="16,0,0,2">
+          <StackPanel Orientation="Horizontal">
+            <Path Data="{StaticResource IconShield}" Stroke="#BDBDBD" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,8,0"/>
+            <TextBlock Text="9 algorithms · 100% local" FontSize="11.5" FontWeight="Medium" Foreground="#C8C8C8" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Border>
+      </Grid>
+
+      <!-- Files + Algorithms -->
+      <Grid Margin="0,22,0,0">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="3*"/>
+          <ColumnDefinition Width="16"/>
+          <ColumnDefinition Width="2*"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- Files card -->
+        <Border Grid.Column="0" Background="#0A0A0A" BorderBrush="#1C1C1C" BorderThickness="1" CornerRadius="16" Padding="18,16" VerticalAlignment="Top">
+          <StackPanel>
+            <Grid Margin="2,0,0,12">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="Files" FontSize="15" FontWeight="SemiBold"/>
+                <TextBlock Text="{Binding FileSummary}" FontSize="11.5" Foreground="#7C7C7C" Margin="0,3,0,0"/>
+              </StackPanel>
+              <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Style="{StaticResource NzSecondaryButton}" Command="{Binding AddFilesCommand}" MinHeight="32" Padding="12,0" FontSize="12"
+                        ToolTip="Choose files to hash" AutomationProperties.Name="Add files">
+                  <StackPanel Orientation="Horizontal">
+                    <Path Data="{StaticResource IconPlus}" Stroke="#FFFFFF" StrokeThickness="1.7" StrokeStartLineCap="Round" Width="11" Height="11" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <TextBlock Text="Add files"/>
+                  </StackPanel>
+                </Button>
+                <Button Style="{StaticResource NzSecondaryButton}" Command="{Binding AddFolderCommand}" MinHeight="32" Padding="12,0" FontSize="12" Margin="6,0,0,0"
+                        ToolTip="Choose folders to scan for files" AutomationProperties.Name="Add folder">
+                  <StackPanel Orientation="Horizontal">
+                    <Path Data="{StaticResource IconFolder}" Stroke="#FFFFFF" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="12" Height="12" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <TextBlock Text="Add folder"/>
+                  </StackPanel>
+                </Button>
+              </StackPanel>
+            </Grid>
+
+            <!-- Empty drop area -->
+            <Grid Visibility="{Binding HasFiles, Converter={StaticResource InvBoolToVis}}" Height="206">
+              <Rectangle RadiusX="14" RadiusY="14" Fill="#070707" Stroke="#2B2B2B" StrokeThickness="1.2" StrokeDashArray="5 5"/>
+              <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="12,0">
+                <Border Width="44" Height="44" CornerRadius="13" Background="#121212" HorizontalAlignment="Center">
+                  <Path Data="{StaticResource IconTools}" Stroke="#E0E0E0" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="19" Height="19" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <TextBlock Text="Drop files or folders here" FontSize="15" FontWeight="Medium" HorizontalAlignment="Center" Margin="0,11,0,0"/>
+                <TextBlock Text="Pick files, scan whole folders, or drag them in from Explorer." Style="{StaticResource NzHint}" HorizontalAlignment="Center" Margin="0,5,0,0" TextWrapping="Wrap" TextAlignment="Center"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0">
+                  <Button Style="{StaticResource NzSecondaryButton}" Content="Add files" Command="{Binding AddFilesCommand}" MinWidth="100" MinHeight="34" FontSize="12" Margin="0,0,8,0" AutomationProperties.Name="Add files from drop area"/>
+                  <Button Style="{StaticResource NzSecondaryButton}" Content="Add folder" Command="{Binding AddFolderCommand}" MinWidth="100" MinHeight="34" FontSize="12" AutomationProperties.Name="Add folder from drop area"/>
+                </StackPanel>
+              </StackPanel>
+            </Grid>
+
+            <!-- File list -->
+            <StackPanel Visibility="{Binding HasFiles, Converter={StaticResource BoolToVis}}">
+              <ScrollViewer MaxHeight="300" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                <ItemsControl ItemsSource="{Binding Files}" AutomationProperties.Name="Files to hash">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Border Background="#0E0E0E" BorderBrush="#1D1D1D" BorderThickness="1" CornerRadius="11" Padding="10,8" Margin="0,0,4,6" ToolTip="{Binding Path}">
+                        <Grid>
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                          </Grid.ColumnDefinitions>
+                          <Border Width="32" Height="32" CornerRadius="9" Background="#171717" VerticalAlignment="Center">
+                            <Path Data="{Binding Icon}" Stroke="#D8D8D8" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="14" Height="14" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                          </Border>
+                          <StackPanel Grid.Column="1" Margin="11,0,8,0" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="Medium" Foreground="#FFFFFF" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="{Binding Folder}" FontSize="11" Foreground="#737373" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                          </StackPanel>
+                          <TextBlock Grid.Column="2" Text="{Binding SizeText}" FontSize="11.5" Foreground="#8A8A8A" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                          <Button Grid.Column="3" Style="{StaticResource NzIconButton}" Width="28" Height="28" VerticalAlignment="Center"
+                                  Command="{Binding DataContext.RemoveFileCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"
+                                  ToolTip="Remove from list" AutomationProperties.Name="{Binding RemoveLabel}">
+                            <Path Data="{StaticResource IconClose}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" StrokeStartLineCap="Round" Width="10" Height="10" Stretch="Uniform"/>
+                          </Button>
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+              <Grid Margin="2,6,0,0">
+                <TextBlock Text="Drop more files anywhere on this page." Style="{StaticResource NzHint}" VerticalAlignment="Center" Margin="0,0,90,0" TextWrapping="Wrap"/>
+                <Button Style="{StaticResource NzGhostButton}" Content="Clear all" Command="{Binding ClearFilesCommand}" MinHeight="30" Padding="8,0" FontSize="12" HorizontalAlignment="Right" AutomationProperties.Name="Clear files"/>
+              </Grid>
+            </StackPanel>
+
+            <!-- Notice -->
+            <Border Background="#121212" BorderBrush="#333333" BorderThickness="1" CornerRadius="10" Padding="10,8" Margin="0,10,0,0"
+                    Visibility="{Binding HasNotice, Converter={StaticResource BoolToVis}}">
+              <StackPanel Orientation="Horizontal">
+                <Path Data="{StaticResource IconInfo}" Stroke="#CFCFCF" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Top" Margin="0,1,8,0"/>
+                <TextBlock Text="{Binding Notice}" FontSize="12" Foreground="#D0D0D0" TextWrapping="Wrap" LineHeight="18"/>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </Border>
+
+        <!-- Algorithms card -->
+        <Border Grid.Column="2" Background="#0A0A0A" BorderBrush="#1C1C1C" BorderThickness="1" CornerRadius="16" Padding="18,16" VerticalAlignment="Top">
+          <StackPanel>
+            <Grid Margin="2,0,2,12">
+              <TextBlock Text="Algorithms" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+              <TextBlock Text="{Binding AlgorithmSummary}" FontSize="11.5" Foreground="#7C7C7C" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+            </Grid>
+
+            <ItemsControl ItemsSource="{Binding Algorithms}" IsEnabled="{Binding IsIdle}" Margin="0,0,-6,0" AutomationProperties.Name="Checksum algorithms">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <WrapPanel/>
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <CheckBox Style="{StaticResource NzAlgorithmChip}" Content="{Binding Name}" IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                            ToolTip="{Binding Description}" AutomationProperties.Name="{Binding AutomationName}"/>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <Border Background="#121212" BorderBrush="#333333" BorderThickness="1" CornerRadius="9" Padding="10,7" Margin="0,2,0,0"
+                    Visibility="{Binding HasNoAlgorithmSelected, Converter={StaticResource BoolToVis}}">
+              <TextBlock Text="Choose at least one algorithm to compute." FontSize="11.5" Foreground="#CFCFCF" TextWrapping="Wrap"/>
+            </Border>
+
+            <Border Style="{StaticResource NzDivider}" Margin="0,4,0,10"/>
+            <TextBlock Text="All selected hashes run together in a single read of each file." Style="{StaticResource NzHint}" TextWrapping="Wrap" LineHeight="17" Margin="2,0,2,0"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,6,0,0">
+              <Button Style="{StaticResource NzGhostButton}" Content="Reset" Command="{Binding ResetAlgorithmsCommand}" MinHeight="28" Padding="8,0" FontSize="11.5" ToolTip="Return to CRC-32, SHA-256, and BLAKE3"/>
+              <Button Style="{StaticResource NzGhostButton}" Content="Select all" Command="{Binding SelectAllAlgorithmsCommand}" MinHeight="28" Padding="8,0" FontSize="11.5" Margin="2,0,0,0"/>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+      </Grid>
+
+      <!-- Run strip -->
+      <Border Background="#0D0D0D" BorderBrush="#272727" BorderThickness="1" CornerRadius="16" Padding="18,13" Margin="0,14,0,0">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+          </Grid.ColumnDefinitions>
+
+          <Grid VerticalAlignment="Center" Margin="2,0,18,0">
+            <!-- Idle with a finished status -->
+            <StackPanel Visibility="{Binding HasStatus, Converter={StaticResource BoolToVis}}">
+              <StackPanel Orientation="Horizontal">
+                <Path Data="{StaticResource IconShield}" Stroke="#CFCFCF" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="15" Height="15" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                <TextBlock Text="{Binding StatusText}" FontSize="12.5" Foreground="#E6E6E6" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+              </StackPanel>
+            </StackPanel>
+
+            <!-- Idle hint -->
+            <StackPanel Visibility="{Binding ShowRunHint, Converter={StaticResource BoolToVis}}">
+              <TextBlock Text="{Binding RunTitle}" FontSize="13" FontWeight="Medium" Foreground="#FFFFFF"/>
+              <TextBlock Text="Checksums run in-process and only read files — no Power Draw prompt." Style="{StaticResource NzHint}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+            </StackPanel>
+
+            <!-- Running progress -->
+            <StackPanel Visibility="{Binding IsRunning, Converter={StaticResource BoolToVis}}">
+              <Grid>
+                <TextBlock Text="{Binding ProgressFile}" FontSize="12.5" FontWeight="Medium" Foreground="#FFFFFF" TextTrimming="CharacterEllipsis" Margin="0,0,56,0"/>
+                <TextBlock Text="{Binding PercentText}" FontSize="12.5" FontWeight="SemiBold" Foreground="#FFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+              </Grid>
+              <controls:SheenProgressBar Style="{StaticResource NzProgressBar}" Value="{Binding Percent, Mode=OneWay}" Maximum="100" Height="8" Margin="0,8,0,0">
+                <controls:SheenProgressBar.AnimateSheen>
+                  <MultiBinding Converter="{StaticResource AllTrue}">
+                    <Binding Path="DataContext.MotionEnabled" RelativeSource="{RelativeSource AncestorType=Window}"/>
+                    <Binding Path="IsRunning"/>
+                  </MultiBinding>
+                </controls:SheenProgressBar.AnimateSheen>
+              </controls:SheenProgressBar>
+              <TextBlock Text="{Binding ProgressDetail}" Style="{StaticResource NzHint}" Margin="0,6,0,0" TextTrimming="CharacterEllipsis"/>
+            </StackPanel>
+          </Grid>
+
+          <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button Style="{StaticResource NzPrimaryButton}" Command="{Binding ComputeCommand}" MinHeight="40" MinWidth="176" Padding="18,0"
+                    ToolTip="Hash every listed file with the selected algorithms" AutomationProperties.Name="Compute checksums">
+              <StackPanel Orientation="Horizontal">
+                <Path Data="{StaticResource IconBolt}" Fill="#000000" Width="13" Height="13" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <TextBlock Text="{Binding ComputeLabel}" VerticalAlignment="Center"/>
+              </StackPanel>
+            </Button>
+            <Button Style="{StaticResource NzSecondaryButton}" Content="Cancel" Command="{Binding CancelCommand}" MinHeight="40" Padding="16,0" Margin="8,0,0,0"
+                    Visibility="{Binding IsRunning, Converter={StaticResource BoolToVis}}" ToolTip="Stop after the current read" AutomationProperties.Name="Cancel checksums"/>
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- Results header + expected hash -->
+      <Grid Margin="0,22,0,8">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <StackPanel VerticalAlignment="Center" Margin="2,0,14,0">
+          <TextBlock Text="Results" FontSize="15" FontWeight="SemiBold"/>
+          <TextBlock Text="{Binding ResultsSubtitle}" FontSize="11.5" Foreground="#7C7C7C" Margin="0,2,0,0"/>
+        </StackPanel>
+
+        <Grid Grid.Column="2" Width="350" VerticalAlignment="Center">
+          <TextBox Style="{StaticResource NzTextBox}" FontFamily="{StaticResource NzMono}" FontSize="12" MinHeight="36" Height="36" Padding="11,0,36,0"
+                   Tag="Paste a hash to verify (optional)" Text="{Binding ExpectedHash, UpdateSourceTrigger=PropertyChanged}"
+                   IsEnabled="{Binding IsIdle}" AutomationProperties.Name="Expected hash" ToolTip="Paste an expected checksum to mark matching results"/>
+          <Button Style="{StaticResource NzIconButton}" HorizontalAlignment="Right" VerticalAlignment="Center" Width="28" Height="28" Margin="0,0,3,0"
+                  Command="{Binding ClearExpectedCommand}" Visibility="{Binding HasExpectedInput, Converter={StaticResource BoolToVis}}"
+                  ToolTip="Clear expected hash" AutomationProperties.Name="Clear expected hash">
+            <Path Data="{StaticResource IconClose}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" StrokeStartLineCap="Round" Width="10" Height="10" Stretch="Uniform"/>
+          </Button>
+        </Grid>
+
+        <Button Grid.Column="3" Style="{StaticResource NzGhostButton}" Content="Clear results" Command="{Binding ClearResultsCommand}" MinHeight="34" Margin="8,0,0,0"
+                Visibility="{Binding HasResults, Converter={StaticResource BoolToVis}}" AutomationProperties.Name="Clear results"/>
+      </Grid>
+
+      <TextBlock Text="{Binding ExpectedHint}" FontSize="11.5" Foreground="#7A7A7A" TextWrapping="Wrap" LineHeight="17" Margin="2,0,2,8"
+                 Visibility="{Binding HasExpectedInput, Converter={StaticResource BoolToVis}}"/>
+
+      <!-- Expected hash banner -->
+      <Border CornerRadius="12" Padding="13,10" Margin="0,0,0,10" Visibility="{Binding ShowExpectedBanner, Converter={StaticResource BoolToVis}}"
+              AutomationProperties.LiveSetting="Polite">
+        <Border.Style>
+          <Style TargetType="Border">
+            <Setter Property="Background" Value="#111111"/>
+            <Setter Property="BorderBrush" Value="#3A3A3A"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Style.Triggers>
+              <DataTrigger Binding="{Binding ExpectedBannerMatched}" Value="True">
+                <Setter Property="Background" Value="#FFFFFF"/>
+                <Setter Property="BorderBrush" Value="#FFFFFF"/>
+              </DataTrigger>
+            </Style.Triggers>
+          </Style>
+        </Border.Style>
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+          <Path Data="{Binding ExpectedBannerGlyph}" Width="18" Height="18" Stretch="Uniform" StrokeThickness="2"
+                StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" VerticalAlignment="Center" Margin="0,0,12,0">
+            <Path.Style>
+              <Style TargetType="Path">
+                <Setter Property="Stroke" Value="#FFFFFF"/>
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding ExpectedBannerMatched}" Value="True">
+                    <Setter Property="Stroke" Value="#000000"/>
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </Path.Style>
+          </Path>
+          <StackPanel Grid.Column="1" VerticalAlignment="Center">
+            <TextBlock Text="{Binding ExpectedBannerTitle}" FontSize="13" FontWeight="SemiBold">
+              <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                  <Setter Property="Foreground" Value="#FFFFFF"/>
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding ExpectedBannerMatched}" Value="True">
+                      <Setter Property="Foreground" Value="#000000"/>
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
+            <TextBlock Text="{Binding ExpectedBannerDetail}" FontSize="11.5" Margin="0,2,0,0" TextWrapping="Wrap">
+              <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                  <Setter Property="Foreground" Value="#A8A8A8"/>
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding ExpectedBannerMatched}" Value="True">
+                      <Setter Property="Foreground" Value="#333333"/>
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- Results body -->
+      <Grid Margin="0,2,0,0">
+
+        <!-- Empty state -->
+        <Grid Visibility="{Binding ShowEmptyState, Converter={StaticResource BoolToVis}}" Height="168">
+          <Rectangle RadiusX="18" RadiusY="18" Fill="#080808" Stroke="#2B2B2B" StrokeThickness="1.2" StrokeDashArray="5 5"/>
+          <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+            <Border Width="46" Height="46" CornerRadius="13" Background="#121212" BorderBrush="#222222" BorderThickness="1" HorizontalAlignment="Center">
+              <Path Data="{StaticResource IconTools}" Stroke="#FFFFFF" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="20" Height="20" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <TextBlock Text="No checksums yet" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,12,0,0"/>
+            <TextBlock Text="Add files, pick your algorithms, then compute. Every result gets one-click copy and optional paste-to-verify matching." FontSize="12.5" Foreground="#909090" HorizontalAlignment="Center" Margin="0,5,0,0" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="560"/>
+          </StackPanel>
+        </Grid>
+
+        <!-- Waiting state -->
+        <Grid Visibility="{Binding ShowWaitingState, Converter={StaticResource BoolToVis}}" Height="132">
+          <Rectangle RadiusX="18" RadiusY="18" Fill="#080808" Stroke="#2B2B2B" StrokeThickness="1.2" StrokeDashArray="5 5"/>
+          <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+            <TextBlock Text="Working through your files…" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+            <TextBlock Text="Results appear right here the moment each file finishes." Style="{StaticResource NzHint}" HorizontalAlignment="Center" Margin="0,5,0,0"/>
+          </StackPanel>
+        </Grid>
+
+        <!-- Result cards -->
+        <ItemsControl ItemsSource="{Binding Results}" Visibility="{Binding HasResults, Converter={StaticResource BoolToVis}}" AutomationProperties.Name="Checksum results">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <Border Background="#0B0B0B" BorderBrush="#1F1F1F" BorderThickness="1" CornerRadius="16" Padding="16,14" Margin="0,0,0,12">
+                <StackPanel>
+
+                  <!-- File header -->
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <Border Width="36" Height="36" CornerRadius="10" Background="#161616" BorderBrush="#272727" BorderThickness="1" VerticalAlignment="Center">
+                      <Path Data="{Binding Icon}" Stroke="#FFFFFF" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="16" Height="16" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+
+                    <StackPanel Grid.Column="1" Margin="11,0,12,0" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding FileName}" FontSize="14.5" FontWeight="SemiBold" Foreground="#FFFFFF" TextTrimming="CharacterEllipsis" ToolTip="{Binding FilePath}"/>
+                      <TextBlock Text="{Binding Folder}" FontSize="11" Foreground="#767676" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" ToolTip="{Binding Folder}"/>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                      <Border Background="#141414" BorderBrush="#282828" BorderThickness="1" CornerRadius="6" Padding="7,3" Margin="0,0,6,0" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding SizeText}" FontSize="10.5" FontWeight="Medium" Foreground="#C8C8C8"/>
+                      </Border>
+                      <Border Background="#141414" BorderBrush="#282828" BorderThickness="1" CornerRadius="6" Padding="7,3" Margin="0,0,6,0" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding DurationText}" FontSize="10.5" FontWeight="Medium" Foreground="#C8C8C8"/>
+                      </Border>
+                      <Border CornerRadius="6" Padding="8,3" Margin="0,0,6,0" VerticalAlignment="Center" BorderThickness="1"
+                              Visibility="{Binding ShowMatchSummary, Converter={StaticResource BoolToVis}}">
+                        <Border.Style>
+                          <Style TargetType="Border">
+                            <Setter Property="Background" Value="#1B1B1B"/>
+                            <Setter Property="BorderBrush" Value="#707070"/>
+                            <Style.Triggers>
+                              <DataTrigger Binding="{Binding HasMatch}" Value="True">
+                                <Setter Property="Background" Value="#FFFFFF"/>
+                                <Setter Property="BorderBrush" Value="#FFFFFF"/>
+                              </DataTrigger>
+                            </Style.Triggers>
+                          </Style>
+                        </Border.Style>
+                        <TextBlock Text="{Binding MatchSummaryLabel}" FontSize="10" FontWeight="SemiBold">
+                          <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                              <Setter Property="Foreground" Value="#FFFFFF"/>
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasMatch}" Value="True">
+                                  <Setter Property="Foreground" Value="#000000"/>
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </TextBlock.Style>
+                        </TextBlock>
+                      </Border>
+                      <Button Style="{StaticResource NzIconButton}" Width="30" Height="30" VerticalAlignment="Center"
+                              Command="{Binding DataContext.CopyAllCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"
+                              Visibility="{Binding HasRows, Converter={StaticResource BoolToVis}}"
+                              ToolTip="Copy all hashes for this file" AutomationProperties.Name="{Binding CopyAllLabel}">
+                        <Path Data="{StaticResource IconCopy}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="14" Height="14" Stretch="Uniform"/>
+                      </Button>
+                    </StackPanel>
+                  </Grid>
+
+                  <!-- Per-file error -->
+                  <Border Background="#151515" BorderBrush="#3A3A3A" BorderThickness="1" CornerRadius="10" Padding="12,10" Margin="0,12,0,0"
+                          Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
+                    <StackPanel Orientation="Horizontal">
+                      <Path Data="{StaticResource IconInfo}" Stroke="#D0D0D0" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="15" Height="15" Stretch="Uniform" VerticalAlignment="Top" Margin="0,2,9,0"/>
+                      <TextBlock Text="{Binding ErrorMessage}" FontSize="12.5" Foreground="#D0D0D0" TextWrapping="Wrap" LineHeight="19"/>
+                    </StackPanel>
+                  </Border>
+
+                  <!-- Hash rows -->
+                  <StackPanel Visibility="{Binding HasRows, Converter={StaticResource BoolToVis}}" Margin="0,12,0,0">
+                    <ItemsControl ItemsSource="{Binding Rows}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                          <Border Background="#0F0F0F" BorderBrush="#1E1E1E" BorderThickness="1" CornerRadius="10" Padding="10,8" Margin="0,0,0,6">
+                            <Grid>
+                              <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="96"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                              </Grid.ColumnDefinitions>
+
+                              <Border Background="#1A1A1A" BorderBrush="#2C2C2C" BorderThickness="1" CornerRadius="6" Padding="7,3" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,1,0,0">
+                                <TextBlock Text="{Binding Name}" FontSize="10.5" FontWeight="SemiBold" Foreground="#E0E0E0"/>
+                              </Border>
+
+                              <TextBlock Grid.Column="1" Text="{Binding Hex}" FontFamily="{StaticResource NzMono}" FontSize="11.5" Foreground="#F0F0F0"
+                                         TextWrapping="Wrap" LineHeight="18" VerticalAlignment="Center" Margin="4,0,10,0"/>
+
+                              <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top">
+                                <Border Background="#FFFFFF" CornerRadius="6" Padding="7,3" Margin="0,1,4,0" VerticalAlignment="Center"
+                                        Visibility="{Binding IsMatch, Converter={StaticResource BoolToVis}}">
+                                  <TextBlock Text="Match" FontSize="10" FontWeight="SemiBold" Foreground="#000000"/>
+                                </Border>
+                                <Border Background="#1D1D1D" BorderBrush="#8A8A8A" BorderThickness="1" CornerRadius="6" Padding="6,2" Margin="0,1,4,0" VerticalAlignment="Center"
+                                        Visibility="{Binding IsMismatch, Converter={StaticResource BoolToVis}}">
+                                  <TextBlock Text="Mismatch" FontSize="10" FontWeight="SemiBold" Foreground="#FFFFFF"/>
+                                </Border>
+                                <Button Style="{StaticResource NzIconButton}" Width="28" Height="28"
+                                        Command="{Binding DataContext.CopyHashCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"
+                                        ToolTip="Copy hash" AutomationProperties.Name="{Binding CopyLabel}">
+                                  <Path Data="{StaticResource IconCopy}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="13" Height="13" Stretch="Uniform"/>
+                                </Button>
+                              </StackPanel>
+                            </Grid>
+                          </Border>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </Grid>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

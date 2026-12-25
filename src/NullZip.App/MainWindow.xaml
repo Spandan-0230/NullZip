@@ -41,6 +41,9 @@
     <DataTemplate DataType="{x:Type vm:BrowseViewModel}">
       <views:BrowseView/>
     </DataTemplate>
+    <DataTemplate DataType="{x:Type vm:ToolsViewModel}">
+      <views:ToolsView/>
+    </DataTemplate>
     <DataTemplate DataType="{x:Type vm:QueueViewModel}">
       <views:QueueView/>
     </DataTemplate>
@@ -190,7 +193,12 @@
 
               <Border Style="{StaticResource NzDivider}" Margin="11,14,11,14"/>
 
-              <TextBlock Text="SYSTEM" Style="{StaticResource NzOverline}" Margin="11,0,0,8"/>
+              <TextBlock Text="TOOLKIT" Style="{StaticResource NzOverline}" Margin="11,0,0,8"/>
+              <RadioButton x:Name="NavTools" Style="{StaticResource NzNavItem}" GroupName="PrimaryNav" Tag="{StaticResource IconTools}" Checked="OnNavChecked" AutomationProperties.Name="Tools and checksums">
+                <TextBlock Text="Tools"/>
+              </RadioButton>
+
+              <TextBlock Text="SYSTEM" Style="{StaticResource NzOverline}" Margin="11,16,0,8"/>
               <RadioButton x:Name="NavSettings" Style="{StaticResource NzNavItem}" GroupName="PrimaryNav" Tag="{StaticResource IconSettings}" Checked="OnNavChecked" AutomationProperties.Name="Settings">
                 <TextBlock Text="Settings"/>
               </RadioButton>

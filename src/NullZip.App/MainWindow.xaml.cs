@@ -35,6 +35,7 @@ public partial class MainWindow : Window
             [NavHome] = NavPage.Home,
             [NavCreate] = NavPage.Create,
             [NavBrowse] = NavPage.Browse,
+            [NavTools] = NavPage.Tools,
             [NavQueue] = NavPage.Queue,
             [NavSettings] = NavPage.Settings
         };
@@ -317,6 +318,12 @@ public partial class MainWindow : Window
         if (vm.CurrentSection == NavPage.Home)
         {
             vm.Home.HandleDroppedPaths(files);
+            return;
+        }
+
+        if (vm.CurrentSection == NavPage.Tools)
+        {
+            vm.Tools.AddDroppedPaths(files);
             return;
         }
 

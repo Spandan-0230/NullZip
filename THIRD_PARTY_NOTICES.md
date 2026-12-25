@@ -46,3 +46,66 @@ SOFTWARE.
 - License: SIL Open Font License 1.1
 - Use: UI typography (bundled font files in `src/NullZip.App/Assets/Fonts`)
 - Full license text: `src/NullZip.App/Assets/Fonts/Inter-LICENSE.txt`
+
+## Checksum algorithms
+
+The checksum implementations in `src/NullZip.Core/Hashing` are clean-room
+C# written for NullZip from the public algorithm specifications and published
+test vectors. No source code from the reference implementations is included.
+The algorithm definitions and their upstream projects are credited below.
+
+- **CRC-32** (IEEE 802.3) and **CRC-64** (ECMA-182): public checksum
+  definitions and catalogue parameters from the CRC RevEng catalogue
+  (https://reveng.sourceforge.io/crc-catalogue/), no copyright claimed.
+- **SHA-1, SHA-256, SHA-384, SHA-512**: FIPS 180-4, implemented through the
+  .NET runtime's `System.Security.Cryptography.IncrementalHash`; no bundled
+  third-party code.
+- **XXH64**: xxHash by Yann Collet (https://github.com/Cyan4973/xxHash),
+  BSD 2-Clause License. Clean-room implementation of the published algorithm;
+  the license text of the reference project is reproduced below.
+- **BLAKE2s / BLAKE2sp**: BLAKE2 reference specification by Jean-Philippe
+  Aumasson and Samuel Neves (https://github.com/BLAKE2/BLAKE2), released under
+  CC0 1.0 Universal / OpenSSL license. Clean-room implementation of the
+  published algorithm and the official known-answer test vectors.
+- **BLAKE3**: BLAKE3 team (https://github.com/BLAKE3/BLAKE3), dual-licensed
+  under CC0 1.0 Universal and Apache License 2.0. Clean-room implementation of
+  the published specification and the official test vectors.
+
+### XXH64 license text (BSD 2-Clause)
+
+```text
+xxHash Library
+Copyright (c) 2012-2021 Yann Collet
+All rights reserved.
+
+BSD 2-Clause License (https://www.opensource.org/licenses/bsd-license.php)
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice, this
+  list of conditions and the following disclaimer in the documentation and/or
+  other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### BLAKE2 and BLAKE3 license notes
+
+The BLAKE2 reference project is distributed under CC0 1.0 Universal
+(https://creativecommons.org/publicdomain/zero/1.0/). The BLAKE3 project is
+distributed under CC0 1.0 Universal or the Apache License 2.0
+(https://www.apache.org/licenses/LICENSE-2.0). Only the algorithms themselves
+were used; full upstream license texts are available at those projects.

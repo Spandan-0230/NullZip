@@ -173,7 +173,7 @@ public sealed class SettingsViewModel : ObservableObject
     public string SettingsPath => SettingsStore.FilePath;
     public string VersionText => "NullZip " + (typeof(SettingsViewModel).Assembly.GetName().Version?.ToString(3) ?? "0.1.0");
     public string LicenseText => "MIT License · Copyright (c) 2026 Spandan Bole";
-    public string NoticesText => "Built with SharpCompress (MIT) and the Inter typeface (SIL OFL 1.1).";
+    public string NoticesText => "Built with SharpCompress (MIT) and the Inter typeface (SIL OFL 1.1). CRC-64, XXH64, BLAKE2sp, and BLAKE3 are clean-room implementations from public specifications — see THIRD_PARTY_NOTICES.md.";
 
     public ICommand OpenSettingsFolderCommand { get; }
     public ICommand ResetCommand { get; }
@@ -251,7 +251,9 @@ public sealed class SettingsViewModel : ObservableObject
         S.Favorites.Clear();
         S.RecentArchives.Clear();
         S.RecentLocations.Clear();
+        S.ChecksumAlgorithms = [];
         AppServices.SaveSettings();
+        _main.Tools.ReloadFromSettings();
         Refresh();
         _main.Home.Refresh();
         _main.ShowToast("Settings reset", "Defaults restored", "IconCheck");
