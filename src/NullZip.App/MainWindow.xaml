@@ -83,6 +83,22 @@
         </Setter.Value>
       </Setter>
     </Style>
+
+    <ContextMenu x:Key="TrayContextMenu" Style="{StaticResource NzContextMenu}">
+      <MenuItem Style="{StaticResource NzMenuItem}" Header="Open NullZip" FontWeight="SemiBold" Click="OnTrayOpenClick"/>
+      <Separator Style="{StaticResource NzMenuSeparator}"/>
+      <MenuItem Style="{StaticResource NzMenuItem}" Header="{Binding SidebarJobTitle}" IsEnabled="False"/>
+      <MenuItem Style="{StaticResource NzMenuItem}" Header="Pause or resume job" Click="OnTrayPauseResumeClick"
+                Visibility="{Binding HasActiveJob, Converter={StaticResource BoolToVis}}"/>
+      <MenuItem Style="{StaticResource NzMenuItem}" Header="Cancel job" Click="OnTrayCancelClick"
+                Visibility="{Binding HasActiveJob, Converter={StaticResource BoolToVis}}"/>
+      <Separator Style="{StaticResource NzMenuSeparator}"/>
+      <MenuItem Style="{StaticResource NzMenuItem}" Header="New archive" Click="OnTrayCreateClick"/>
+      <MenuItem Style="{StaticResource NzMenuItem}" Header="Open archive…" Click="OnTrayOpenArchiveClick"/>
+      <MenuItem Style="{StaticResource NzMenuItem}" Header="Open queue" Click="OnTrayQueueClick"/>
+      <Separator Style="{StaticResource NzMenuSeparator}"/>
+      <MenuItem Style="{StaticResource NzMenuItem}" Header="Exit NullZip" Click="OnTrayExitClick"/>
+    </ContextMenu>
   </Window.Resources>
 
   <Grid>

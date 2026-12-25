@@ -105,6 +105,18 @@ public static class DialogHelpers
         }
     }
 
+    public static void OpenUri(string uri)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true });
+        }
+        catch
+        {
+            // Opening a system page is best-effort.
+        }
+    }
+
     public static bool IsSupportedArchive(string path) =>
         File.Exists(path) && NullZip.Core.Models.ArchiveFormatCatalog.IsSupportedArchiveExtension(path);
 }

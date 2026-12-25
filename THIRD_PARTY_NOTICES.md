@@ -47,6 +47,18 @@ SOFTWARE.
 - Use: UI typography (bundled font files in `src/NullZip.App/Assets/Fonts`)
 - Full license text: `src/NullZip.App/Assets/Fonts/Inter-LICENSE.txt`
 
+## .NET runtime and Windows desktop libraries
+
+- Project: https://github.com/dotnet/runtime
+- License: MIT
+- Use: application runtime, WPF, Windows Forms `NotifyIcon` tray hosting, and
+  `System.Drawing` overlay icon rendering (bundled by the self-contained build)
+- License text: https://github.com/dotnet/runtime/blob/main/LICENSE.TXT
+
+NullZip targets the .NET 10 Windows Desktop runtime and ships self-contained builds
+that include the runtime and desktop libraries. No separate runtime installation is
+required on the user's PC.
+
 ## Checksum algorithms
 
 The checksum implementations in `src/NullZip.Core/Hashing` are clean-room

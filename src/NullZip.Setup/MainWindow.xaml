@@ -1,0 +1,157 @@
+<Window x:Class="NullZip.Setup.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="NullZip Setup"
+        Width="820" Height="664"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextRenderingMode="Grayscale"
+        FontFamily="{StaticResource NzFont}"
+        Foreground="#FFFFFF"
+        AutomationProperties.Name="NullZip Setup">
+  <Border Margin="20" Background="#050505" BorderBrush="#2C2C2C" BorderThickness="1" CornerRadius="20" Padding="28,22,28,24"
+          MouseLeftButtonDown="OnWindowDrag">
+    <Border.Effect>
+      <DropShadowEffect Color="#000000" BlurRadius="44" ShadowDepth="10" Opacity="0.85"/>
+    </Border.Effect>
+
+    <Grid>
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="*"/>
+        <RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
+
+      <!-- Header -->
+      <Grid Grid.Row="0" Margin="0,0,0,16">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <StackPanel Orientation="Horizontal">
+          <Border Width="42" Height="42" CornerRadius="12" Background="#FFFFFF" VerticalAlignment="Center">
+            <Viewbox Width="24" Height="24">
+              <Canvas Width="24" Height="24">
+                <Path Data="M6,18 V6 H9 L15,15 V6 H18 V18 H15 L9,9 V18 Z" Fill="#000000"/>
+              </Canvas>
+            </Viewbox>
+          </Border>
+          <StackPanel Margin="13,0,0,0" VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="NullZip" FontSize="20" FontWeight="SemiBold" Foreground="#FFFFFF"/>
+              <Border Background="#111111" BorderBrush="#262626" BorderThickness="1" CornerRadius="5" Padding="6,2" Margin="10,2,0,0" VerticalAlignment="Center">
+                <TextBlock Text="SETUP" FontSize="8.5" FontWeight="SemiBold" Foreground="#8A8A8A"/>
+              </Border>
+            </StackPanel>
+            <TextBlock x:Name="VersionLine" Text="Archive Studio · per-user install" FontSize="12" Foreground="#8A8A8A" Margin="0,3,0,0"/>
+          </StackPanel>
+        </StackPanel>
+        <Button x:Name="CloseButton" Grid.Column="1" Style="{StaticResource NzTitleButton}" VerticalAlignment="Top" Click="OnCloseClick"
+                ToolTip="Close setup" AutomationProperties.Name="Close setup">
+          <Path Data="{StaticResource IconClose}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" StrokeStartLineCap="Round" Width="11" Height="11" Stretch="Uniform"/>
+        </Button>
+      </Grid>
+
+      <!-- Body -->
+      <StackPanel Grid.Row="1">
+
+        <!-- Destination -->
+        <Border Background="#0C0C0C" BorderBrush="#1F1F1F" BorderThickness="1" CornerRadius="14" Padding="18,14,18,16">
+          <StackPanel>
+            <TextBlock Text="INSTALL LOCATION" FontSize="9.5" FontWeight="SemiBold" Foreground="#6F6F6F"/>
+            <TextBlock Text="Installed just for your Windows account. No administrator rights are needed." FontSize="11.5" Foreground="#8A8A8A" Margin="0,4,0,9"/>
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <TextBox x:Name="DirectoryBox" Style="{StaticResource NzTextBox}" FontFamily="Cascadia Mono, Consolas, Courier New" FontSize="12"
+                       AutomationProperties.Name="Install folder"/>
+              <Button x:Name="BrowseButton" Grid.Column="1" Content="Browse…" Style="{StaticResource NzSecondaryButton}" MinWidth="94" Padding="14,0" Margin="8,0,0,0"
+                      Click="OnBrowseClick" AutomationProperties.Name="Browse install folder"/>
+            </Grid>
+            <TextBlock x:Name="ExistingNote" FontSize="11.5" Foreground="#A8A8A8" Margin="0,8,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+          </StackPanel>
+        </Border>
+
+        <!-- Options -->
+        <Border Background="#0C0C0C" BorderBrush="#1F1F1F" BorderThickness="1" CornerRadius="14" Padding="18,14,18,16" Margin="0,12,0,0">
+          <StackPanel>
+            <TextBlock Text="OPTIONS" FontSize="9.5" FontWeight="SemiBold" Foreground="#6F6F6F"/>
+            <Grid Margin="0,11,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="24"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <StackPanel Grid.Column="0">
+                <CheckBox x:Name="ContextMenusBox" Style="{StaticResource NzCheckBox}" IsChecked="True" AutomationProperties.Name="Explorer context menus">
+                  <StackPanel>
+                    <TextBlock Text="Explorer context menus" FontSize="13" FontWeight="Medium" Foreground="#FFFFFF"/>
+                    <TextBlock Text="Compress with NullZip on files and folders, plus open and extract verbs on archives. Windows 11 lists these under Show more options." FontSize="11" Foreground="#8A8A8A" TextWrapping="Wrap" LineHeight="16" Margin="0,3,0,0"/>
+                  </StackPanel>
+                </CheckBox>
+                <CheckBox x:Name="DesktopShortcutBox" Style="{StaticResource NzCheckBox}" Margin="0,15,0,0" AutomationProperties.Name="Desktop shortcut">
+                  <StackPanel>
+                    <TextBlock Text="Desktop shortcut" FontSize="13" FontWeight="Medium" Foreground="#FFFFFF"/>
+                    <TextBlock Text="Place a NullZip shortcut on your desktop." FontSize="11" Foreground="#8A8A8A" TextWrapping="Wrap" LineHeight="16" Margin="0,3,0,0"/>
+                  </StackPanel>
+                </CheckBox>
+              </StackPanel>
+              <StackPanel Grid.Column="2">
+                <CheckBox x:Name="AssociationsBox" Style="{StaticResource NzCheckBox}" IsChecked="True" AutomationProperties.Name="Archive file associations">
+                  <StackPanel>
+                    <TextBlock Text="Archive file associations" FontSize="13" FontWeight="Medium" Foreground="#FFFFFF"/>
+                    <TextBlock Text="Offer NullZip for .7z, .zip, .rar, and more, and register it as an archive handler where Windows allows." FontSize="11" Foreground="#8A8A8A" TextWrapping="Wrap" LineHeight="16" Margin="0,3,0,0"/>
+                  </StackPanel>
+                </CheckBox>
+                <CheckBox x:Name="LaunchBox" Style="{StaticResource NzCheckBox}" IsChecked="True" Margin="0,15,0,0" AutomationProperties.Name="Launch NullZip after setup">
+                  <StackPanel>
+                    <TextBlock Text="Launch NullZip after setup" FontSize="13" FontWeight="Medium" Foreground="#FFFFFF"/>
+                    <TextBlock Text="Open the workspace as soon as installation finishes." FontSize="11" Foreground="#8A8A8A" TextWrapping="Wrap" LineHeight="16" Margin="0,3,0,0"/>
+                  </StackPanel>
+                </CheckBox>
+              </StackPanel>
+            </Grid>
+          </StackPanel>
+        </Border>
+
+        <!-- Status -->
+        <Border Background="#0C0C0C" BorderBrush="#1F1F1F" BorderThickness="1" CornerRadius="14" Padding="16,13" Margin="0,12,0,0">
+          <StackPanel>
+            <TextBlock x:Name="StatusTitle" Text="Ready to install" FontSize="13" FontWeight="SemiBold" Foreground="#FFFFFF"/>
+            <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="#9A9A9A" TextWrapping="Wrap" LineHeight="17" Margin="0,4,0,0"/>
+            <Border x:Name="ProgressHost" Height="5" CornerRadius="2.5" Background="#1B1B1B" Margin="0,11,0,0" Visibility="Collapsed" ClipToBounds="True">
+              <Border x:Name="ProgressGlow" Width="120" HorizontalAlignment="Left" Background="#FFFFFF" CornerRadius="2.5">
+                <Border.RenderTransform>
+                  <TranslateTransform x:Name="ProgressTransform" X="-140"/>
+                </Border.RenderTransform>
+              </Border>
+            </Border>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+
+      <!-- Footer -->
+      <Grid Grid.Row="2" Margin="0,16,0,0">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <TextBlock Text="No administrator rights · No telemetry · Uninstall from Windows Settings → Apps" FontSize="11" Foreground="#6B6B6B"
+                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,12,0"/>
+        <StackPanel Grid.Column="1" Orientation="Horizontal">
+          <Button x:Name="CancelButton" Content="Cancel" Style="{StaticResource NzSecondaryButton}" MinWidth="96" Margin="0,0,10,0"
+                  Click="OnCancelClick" AutomationProperties.Name="Cancel setup"/>
+          <Button x:Name="InstallButton" Content="Install NullZip" Style="{StaticResource NzPrimaryButton}" MinWidth="158"
+                  Click="OnInstallClick" IsDefault="True"/>
+        </StackPanel>
+      </Grid>
+    </Grid>
+  </Border>
+</Window>

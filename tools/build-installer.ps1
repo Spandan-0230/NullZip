@@ -1,0 +1,65 @@
+[CmdletBinding()]
+param(
+    [string]$Configuration = 'Release',
+    [string[]]$Runtimes = @('win-x64', 'win-arm64')
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$artifacts = Join-Path $root 'artifacts'
+$payloadDir = Join-Path $artifacts 'payload'
+$publishRoot = Join-Path $artifacts 'publish'
+$setupRoot = Join-Path $artifacts 'setup'
+$distDir = Join-Path $artifacts 'dist'
+
+foreach ($dir in @($payloadDir, $publishRoot, $setupRoot, $distDir)) {
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+}
+
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$appProject = Join-Path $root 'src\NullZip.App\NullZip.App.csproj'
+$setupProject = Join-Path $root 'src\NullZip.Setup\NullZip.Setup.csproj'
+
+foreach ($rid in $Runtimes) {
+    $pubDir = Join-Path $publishRoot $rid
+    $setupOut = Join-Path $setupRoot $rid
+    $zip = Join-Path $payloadDir "$rid.zip"
+    $setupExe = Join-Path $distDir "NullZipSetup-$rid.exe"
+
+    if (Test-Path $pubDir) { Remove-Item -Recurse -Force $pubDir }
+    if (Test-Path $setupOut) { Remove-Item -Recurse -Force $setupOut }
+    if (Test-Path $zip) { Remove-Item -Force $zip }
+
+    Write-Host "Publishing NullZip for $rid..."
+    dotnet publish $appProject -c $Configuration -r $rid --self-contained true -o $pubDir -p:DebugType=none -p:DebugSymbols=false
+    if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed for NullZip.App ($rid)." }
+
+    if (-not (Test-Path (Join-Path $pubDir 'NullZip.exe'))) {
+        throw "NullZip.exe is missing from the publish output for $rid."
+    }
+    if (-not (Test-Path (Join-Path $pubDir 'worker\NullZip.Worker.exe'))) {
+        throw "NullZip.Worker.exe is missing from the publish output for $rid."
+    }
+
+    Write-Host "Packing application payload for $rid..."
+    [System.IO.Compression.ZipFile]::CreateFromDirectory(
+        $pubDir, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+
+    Write-Host "Publishing setup executable for $rid..."
+    dotnet publish $setupProject -c $Configuration -r $rid --self-contained true `
+        -p:PublishSingleFile=true `
+        -p:IncludeNativeLibrariesForSelfExtract=true `
+        -p:EnableCompressionInSingleFile=true `
+        -p:PayloadZip=$zip `
+        -o $setupOut -p:DebugType=none -p:DebugSymbols=false
+    if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed for NullZip.Setup ($rid)." }
+
+    $producedSetup = Join-Path $setupOut 'NullZipSetup.exe'
+    if (-not (Test-Path $producedSetup)) {
+        throw "NullZipSetup.exe was not produced for $rid."
+    }
+
+    Copy-Item $producedSetup $setupExe -Force
+    $sizeMb = [math]::Round((Get-Item $setupExe).Length / 1MB, 1)
+    Write-Host "Built $setupExe ($sizeMb MB)"
+}

@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>NullZip.Setup</RootNamespace>
+    <AssemblyName>NullZipSetup</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\NullZip.App\Assets\nullzip.ico</ApplicationIcon>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NullZip.Core\NullZip.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Resource Include="..\NullZip.App\Assets\Fonts\Inter-*.ttf" Link="Assets\Fonts\%(Filename)%(Extension)" />
+    <Resource Include="..\NullZip.App\Assets\nullzip.ico" Link="Assets\nullzip.ico" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(PayloadZip)' != '' And Exists('$(PayloadZip)')">
+    <EmbeddedResource Include="$(PayloadZip)" LogicalName="NullZip.Setup.payload.zip" />
+  </ItemGroup>
+</Project>

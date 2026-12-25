@@ -33,6 +33,7 @@ public sealed class SettingsViewModel : ObservableObject
         PowerOptions = new ObservableCollection<PowerOption>(PowerPlanner.All().Select(p => new PowerOption { Plan = p }));
         BufferOptions = new ObservableCollection<BufferOption>(new[] { 64, 128, 256, 512, 1024, 2048, 4096 }.Select(k => new BufferOption { Kb = k }));
         OpenSettingsFolderCommand = new RelayCommand(OpenSettingsFolder);
+        OpenDefaultAppsCommand = new RelayCommand(() => DialogHelpers.OpenUri("ms-settings:defaultapps"));
         ResetCommand = new RelayCommand(ResetToDefaults);
         Refresh();
     }
@@ -170,12 +171,101 @@ public sealed class SettingsViewModel : ObservableObject
         }
     }
 
+    public bool MinimizeToTray
+    {
+        get => S.MinimizeToTray;
+        set
+        {
+            S.MinimizeToTray = value;
+            AppServices.SaveSettings();
+            Raise();
+        }
+    }
+
+    public bool ContextMenusEnabled
+    {
+        get => ShellIntegration.IsContextMenusInstalled();
+        set
+        {
+            if (value == ShellIntegration.IsContextMenusInstalled())
+            {
+                return;
+            }
+
+            try
+            {
+                if (value)
+                {
+                    ShellIntegration.InstallContextMenus();
+                    _main.ShowToast("Context menus added", "Right-click files, folders, or archives in Explorer", "IconCheck");
+                }
+                else
+                {
+                    ShellIntegration.UninstallContextMenus();
+                    _main.ShowToast("Context menus removed", "Explorer verbs were cleared for this Windows user", "IconCheck");
+                }
+            }
+            catch
+            {
+                _main.ShowToast("Context menus unchanged", "Windows blocked the registry update", "IconInfo");
+            }
+
+            Raise();
+            Raise(nameof(ShellStatusText));
+        }
+    }
+
+    public bool AssociationsEnabled
+    {
+        get => ShellIntegration.IsAssociationsInstalled();
+        set
+        {
+            if (value == ShellIntegration.IsAssociationsInstalled())
+            {
+                return;
+            }
+
+            try
+            {
+                if (value)
+                {
+                    ShellIntegration.InstallAssociations();
+                    _main.ShowToast("Archive associations added", "NullZip is offered for archive files in Open with", "IconCheck");
+                }
+                else
+                {
+                    ShellIntegration.UninstallAssociations();
+                    _main.ShowToast("Associations removed", "Archive defaults were restored for this Windows user", "IconCheck");
+                }
+            }
+            catch
+            {
+                _main.ShowToast("Associations unchanged", "Windows blocked the registry update", "IconInfo");
+            }
+
+            Raise();
+            Raise(nameof(ShellStatusText));
+        }
+    }
+
+    public string ShellStatusText
+    {
+        get
+        {
+            var menus = ContextMenusEnabled ? "Context menus on" : "Context menus off";
+            var assoc = AssociationsEnabled ? "Associations on" : "Associations off";
+            return $"{menus} · {assoc}";
+        }
+    }
+
+    public string ShellExePath => ShellIntegration.CurrentExePath;
     public string SettingsPath => SettingsStore.FilePath;
     public string VersionText => "NullZip " + (typeof(SettingsViewModel).Assembly.GetName().Version?.ToString(3) ?? "0.1.0");
     public string LicenseText => "MIT License · Copyright (c) 2026 Spandan Bole";
-    public string NoticesText => "Built with SharpCompress (MIT) and the Inter typeface (SIL OFL 1.1). CRC-64, XXH64, BLAKE2sp, and BLAKE3 are clean-room implementations from public specifications — see THIRD_PARTY_NOTICES.md.";
+    public string NoticesText => "Built with SharpCompress (MIT), the .NET runtime (MIT), and the Inter typeface (SIL OFL 1.1). CRC-64, XXH64, BLAKE2sp, and BLAKE3 are clean-room implementations from public specifications — see THIRD_PARTY_NOTICES.md.";
 
     public ICommand OpenSettingsFolderCommand { get; }
+    public ICommand OpenDefaultAppsCommand { get; }
     public ICommand ResetCommand { get; }
 
     public void Refresh()
@@ -187,7 +277,8 @@ public sealed class SettingsViewModel : ObservableObject
                      nameof(SelectedPowerOption), nameof(SelectedPowerDetail), nameof(RememberPowerChoice),
                      nameof(ReducedMotion), nameof(MotionNote), nameof(DefaultFormat), nameof(DefaultCompressionLevel),
                      nameof(DefaultCompressionLabel), nameof(SelectedBufferOption), nameof(OverwriteExisting),
-                     nameof(PreserveTimestamps), nameof(ToastsEnabled)
+                     nameof(PreserveTimestamps), nameof(ToastsEnabled), nameof(MinimizeToTray),
+                     nameof(ContextMenusEnabled), nameof(AssociationsEnabled), nameof(ShellStatusText)
                  })
         {
             Raise(nameof(name));
@@ -229,7 +320,7 @@ public sealed class SettingsViewModel : ObservableObject
         var confirm = Views.ConfirmDialog.Ask(
             System.Windows.Application.Current?.MainWindow,
             "Reset settings?",
-            "Power Draw defaults, format defaults, motion, and library lists return to their original values. Your archives and jobs are not touched.",
+            "Power Draw defaults, format defaults, motion, tray behavior, and library lists return to their original values. Explorer integration stays as it is. Your archives and jobs are not touched.",
             "Reset settings",
             "Keep mine");
         if (!confirm)
@@ -248,6 +339,7 @@ public sealed class SettingsViewModel : ObservableObject
         S.PreserveTimestamps = fresh.PreserveTimestamps;
         S.OverwriteExisting = fresh.OverwriteExisting;
         S.ToastsEnabled = fresh.ToastsEnabled;
+        S.MinimizeToTray = fresh.MinimizeToTray;
         S.Favorites.Clear();
         S.RecentArchives.Clear();
         S.RecentLocations.Clear();

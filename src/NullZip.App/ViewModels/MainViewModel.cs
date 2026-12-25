@@ -8,6 +8,8 @@ using System.Windows.Threading;
 using NullZip.App.Infrastructure;
 using NullZip.App.Services;
 using NullZip.App.Views;
+using NullZip.Core.Cli;
+using NullZip.Core.Models;
 
 namespace NullZip.App.ViewModels;
 
@@ -102,6 +104,12 @@ public sealed class MainViewModel : ObservableObject
 
     public event Action? NavigationChanged;
     public event Action? PaletteOpened;
+
+    /// <summary>Raised after an in-app toast is shown so the window can mirror it to the system tray when in the background.</summary>
+    public event Action<string, string>? ToastRaised;
+
+    /// <summary>Raised when a job reaches a terminal state so the window can mirror it on the taskbar.</summary>
+    public event Action<JobStatus>? TerminalJobState;
 
     public object CurrentPage
     {
@@ -216,6 +224,137 @@ public sealed class MainViewModel : ObservableObject
         IsToastVisible = true;
         _toastTimer.Stop();
         _toastTimer.Start();
+        ToastRaised?.Invoke(title, message);
+    }
+
+    // ----- Launch arguments, tray actions -----
+
+    /// <summary>Routes arguments from a first launch, Explorer verbs, or a forwarded second launch.</summary>
+    public void HandleCommandLineArgs(IReadOnlyList<string> args)
+    {
+        var command = LaunchArguments.ParseInteraction(args);
+        switch (command.Action)
+        {
+            case LaunchAction.Open:
+            {
+                var path = ResolveExistingPaths(command.Paths).FirstOrDefault(File.Exists);
+                if (path is not null)
+                {
+                    _ = OpenArchiveInBrowseAsync(path);
+                }
+                break;
+            }
+            case LaunchAction.Extract:
+            {
+                var path = ResolveExistingPaths(command.Paths).FirstOrDefault(File.Exists);
+                if (path is not null)
+                {
+                    _ = OpenArchiveAndPromptExtractAsync(path);
+                }
+                break;
+            }
+            case LaunchAction.Compress:
+            {
+                var paths = ResolveExistingPaths(command.Paths);
+                Navigate(NavPage.Create);
+                if (paths.Count > 0)
+                {
+                    Create.AddSources(paths);
+                }
+                break;
+            }
+            case LaunchAction.Tools:
+            {
+                var paths = ResolveExistingPaths(command.Paths);
+                Navigate(NavPage.Tools);
+                if (paths.Count > 0)
+                {
+                    Tools.AddPaths(paths);
+                }
+                break;
+            }
+            case LaunchAction.Auto:
+            {
+                var paths = ResolveExistingPaths(command.Paths);
+                if (paths.Count == 0)
+                {
+                    break;
+                }
+
+                if (paths.Count == 1 && File.Exists(paths[0]) && ArchiveFormatCatalog.IsSupportedArchiveExtension(paths[0]))
+                {
+                    _ = OpenArchiveInBrowseAsync(paths[0]);
+                }
+                else
+                {
+                    Navigate(NavPage.Create);
+                    Create.AddSources(paths);
+                }
+                break;
+            }
+        }
+    }
+
+    public JobItem? ActiveJob => AppServices.Jobs.Jobs.FirstOrDefault(j => j.IsActive);
+
+    public void PauseOrResumeActiveJob()
+    {
+        var job = ActiveJob;
+        if (job is null)
+        {
+            return;
+        }
+
+        if (job.CanPause)
+        {
+            AppServices.Jobs.Pause(job);
+        }
+        else if (job.CanResume)
+        {
+            AppServices.Jobs.Resume(job);
+        }
+    }
+
+    public void CancelActiveJob()
+    {
+        var job = ActiveJob;
+        if (job is not null)
+        {
+            AppServices.Jobs.Cancel(job);
+        }
+    }
+
+    private async Task OpenArchiveAndPromptExtractAsync(string path)
+    {
+        await OpenArchiveInBrowseAsync(path);
+        await Browse.PromptExtractAllAsync();
+    }
+
+    private static List<string> ResolveExistingPaths(IEnumerable<string> rawPaths)
+    {
+        var result = new List<string>();
+        foreach (var raw in rawPaths)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                continue;
+            }
+
+            try
+            {
+                var full = Path.GetFullPath(raw);
+                if (File.Exists(full) || Directory.Exists(full))
+                {
+                    result.Add(full);
+                }
+            }
+            catch
+            {
+                // Ignore malformed command-line paths.
+            }
+        }
+
+        return result;
     }
 
     public void OpenPalette()
@@ -291,6 +430,7 @@ public sealed class MainViewModel : ObservableObject
             new() { Title = "Add files to a new archive…", Subtitle = "Start a compression job", Group = "Actions", Icon = FindGeometry("IconPlus"), Keywords = "compress new", Action = () => { Navigate(NavPage.Create); Create.AddFilesCommand.Execute(null); } },
             new() { Title = "Add folder to a new archive…", Subtitle = "Start a compression job from a folder", Group = "Actions", Icon = FindGeometry("IconFolder"), Keywords = "compress directory", Action = () => { Navigate(NavPage.Create); Create.AddFolderCommand.Execute(null); } },
             new() { Title = "Clear finished jobs", Subtitle = "Remove completed, failed, and cancelled jobs from the queue", Group = "Actions", Icon = FindGeometry("IconTrash"), Keywords = "clean queue", Action = () => AppServices.Jobs.ClearFinished() },
+            new() { Title = "Exit NullZip", Subtitle = "Close the window and stop the worker engine", Group = "Actions", Icon = FindGeometry("IconClose"), Keywords = "quit close shutdown", Action = () => Application.Current?.Shutdown() },
             new() { Title = Settings.ReducedMotion ? "Enable animations" : "Reduce motion", Subtitle = "Toggle sheen and page transition animations", Group = "Actions", Icon = FindGeometry("IconBolt"), Keywords = "accessibility animation", Action = () =>
                 {
                     Settings.ReducedMotion = !Settings.ReducedMotion;
@@ -361,6 +501,8 @@ public sealed class MainViewModel : ObservableObject
         {
             ShowToast("Job cancelled", job.Title, "IconInfo");
         }
+
+        TerminalJobState?.Invoke(job.Status);
     }
 
     private void OnSettingsChanged()

@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Threading;
 using NullZip.App.Services;
 using NullZip.App.ViewModels;
+using NullZip.Core.Cli;
 
 namespace NullZip.App;
 
@@ -16,22 +17,52 @@ public partial class App : Application
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += (_, args) => LogCrash(args.ExceptionObject as Exception);
 
+        // Installer-owned registry actions run headlessly and must not open a window or steal focus.
+        var maintenanceExitCode = ShellIntegration.RunMaintenance(e.Args);
+        if (maintenanceExitCode >= 0)
+        {
+            Environment.Exit(maintenanceExitCode);
+            return;
+        }
+
+        if (LaunchArguments.IsUninstallInvocation(e.Args))
+        {
+            Environment.Exit(Uninstaller.Run(e.Args));
+            return;
+        }
+
+        // A second launch forwards its arguments to the running window and exits immediately.
+        if (!SingleInstance.TryAcquire())
+        {
+            SingleInstance.SendArguments(e.Args);
+            Environment.Exit(0);
+            return;
+        }
+
         AppServices.Initialize();
         _viewModel = new MainViewModel();
+
+        SingleInstance.StartListening(args => Dispatcher.BeginInvoke(() =>
+        {
+            _viewModel?.HandleCommandLineArgs(args);
+            (MainWindow as MainWindow)?.ShowFromTray();
+        }));
+
         var window = new MainWindow { DataContext = _viewModel };
         MainWindow = window;
         window.Show();
 
-        var startupFile = e.Args.FirstOrDefault(a => !a.StartsWith('-') && File.Exists(a));
-        if (startupFile is not null && NullZip.Core.Models.ArchiveFormatCatalog.IsSupportedArchiveExtension(startupFile))
+        if (e.Args.Length > 0)
         {
-            _ = _viewModel.OpenArchiveInBrowseAsync(Path.GetFullPath(startupFile));
+            _viewModel.HandleCommandLineArgs(e.Args);
         }
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
         _viewModel?.Shutdown();
+        SingleInstance.StopListening();
+        SingleInstance.Release();
         base.OnExit(e);
     }
 

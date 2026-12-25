@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -19,12 +20,26 @@ public partial class MainWindow : Window
     private const int DwmwaUseImmersiveDarkMode = 20;
     private const int DwmwaWindowCornerPreference = 33;
 
+    private const int SwRestore = 9;
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetForegroundWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ShowWindow(IntPtr hwnd, int command);
 
     private readonly Dictionary<RadioButton, NavPage> _navMap;
     private MainViewModel? _viewModel;
     private bool _syncingNav;
+    private TrayIconService? _tray;
+    private TaskbarProgress? _taskbar;
+    private ContextMenu? _trayMenu;
+    private bool _trayHintShown;
 
     public MainWindow()
     {
@@ -41,7 +56,13 @@ public partial class MainWindow : Window
         };
 
         DataContextChanged += OnDataContextChanged;
-        Loaded += (_, _) => SyncNav();
+        Loaded += (_, _) =>
+        {
+            SyncNav();
+            InitializeShellServices();
+        };
+        Closed += (_, _) => DisposeShellServices();
+        Activated += (_, _) => _taskbar?.ClearOverlay();
         SourceInitialized += OnSourceInitialized;
     }
 
@@ -68,6 +89,8 @@ public partial class MainWindow : Window
             _viewModel.NavigationChanged -= OnNavigationChanged;
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
             _viewModel.PaletteOpened -= OnPaletteOpened;
+            _viewModel.ToastRaised -= OnToastRaised;
+            _viewModel.TerminalJobState -= OnTerminalJobState;
         }
 
         _viewModel = e.NewValue as MainViewModel;
@@ -76,17 +99,194 @@ public partial class MainWindow : Window
             _viewModel.NavigationChanged += OnNavigationChanged;
             _viewModel.PropertyChanged += OnViewModelPropertyChanged;
             _viewModel.PaletteOpened += OnPaletteOpened;
+            _viewModel.ToastRaised += OnToastRaised;
+            _viewModel.TerminalJobState += OnTerminalJobState;
             SyncNav();
+            PushShellStatus();
         }
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(MainViewModel.MotionEnabled))
+        if (e.PropertyName is nameof(MainViewModel.SidebarJobTitle)
+            or nameof(MainViewModel.SidebarPercent)
+            or nameof(MainViewModel.SidebarPaused)
+            or nameof(MainViewModel.HasActiveJob))
         {
-            // Progress bars bind AnimateSheen directly; nothing else to push here.
+            PushShellStatus();
+            if (e.PropertyName == nameof(MainViewModel.HasActiveJob) && _viewModel?.HasActiveJob == true)
+            {
+                _taskbar?.ClearOverlay();
+            }
         }
     }
+
+    // ----- Tray icon, notifications, taskbar -----
+
+    private void InitializeShellServices()
+    {
+        if (_tray is not null || _viewModel is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _taskbar = new TaskbarProgress(new WindowInteropHelper(this).Handle);
+        }
+        catch
+        {
+            _taskbar = null;
+        }
+
+        try
+        {
+            _tray = new TrayIconService();
+            _tray.OpenRequested += () => Dispatcher.BeginInvoke(ShowFromTray);
+            _tray.ContextMenuRequested += () => Dispatcher.BeginInvoke(ShowTrayMenu);
+        }
+        catch
+        {
+            _tray = null;
+        }
+
+        PushShellStatus();
+    }
+
+    private void DisposeShellServices()
+    {
+        _taskbar?.Dispose();
+        _taskbar = null;
+        _tray?.Dispose();
+        _tray = null;
+    }
+
+    private void PushShellStatus()
+    {
+        if (_viewModel is null)
+        {
+            return;
+        }
+
+        _tray?.UpdateStatus(_viewModel.HasActiveJob, _viewModel.SidebarPaused, _viewModel.SidebarJobTitle, _viewModel.SidebarPercent);
+        _taskbar?.Update(_viewModel.HasActiveJob, _viewModel.SidebarPaused, _viewModel.SidebarPercent);
+    }
+
+    private void OnToastRaised(string title, string message)
+    {
+        if (_viewModel is null || !_viewModel.Settings.ToastsEnabled)
+        {
+            return;
+        }
+
+        if (!IsVisible || WindowState == WindowState.Minimized || !IsActive)
+        {
+            _tray?.ShowNotification(title, message);
+        }
+    }
+
+    private void OnTerminalJobState(JobStatus status)
+    {
+        if (status is not (JobStatus.Completed or JobStatus.Failed))
+        {
+            return;
+        }
+
+        if (!IsVisible || WindowState == WindowState.Minimized || !IsActive)
+        {
+            _taskbar?.ShowOverlay(status == JobStatus.Completed ? TaskbarOverlay.Completed : TaskbarOverlay.Failed);
+        }
+    }
+
+    public void ShowFromTray()
+    {
+        if (!IsVisible)
+        {
+            Show();
+        }
+
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+
+        // A forwarded second launch (Explorer verb, file association) does not always own the
+        // foreground lock, so briefly elevate above other windows to make activation reliable.
+        Topmost = true;
+        Activate();
+        Topmost = false;
+        Focus();
+
+        try
+        {
+            var handle = new WindowInteropHelper(this).Handle;
+            if (handle != IntPtr.Zero)
+            {
+                ShowWindow(handle, SwRestore);
+                SetForegroundWindow(handle);
+            }
+        }
+        catch
+        {
+            // Activation is best-effort when the shell restricts foreground changes.
+        }
+    }
+
+    private void ShowTrayMenu()
+    {
+        if (_viewModel is null)
+        {
+            return;
+        }
+
+        _trayMenu ??= (ContextMenu)FindResource("TrayContextMenu");
+        _trayMenu.DataContext = _viewModel;
+        _trayMenu.Placement = PlacementMode.MousePoint;
+        _trayMenu.IsOpen = true;
+    }
+
+    private void HideToTray()
+    {
+        if (!IsVisible)
+        {
+            return;
+        }
+
+        if (!_trayHintShown && _viewModel is { Settings.ToastsEnabled: true })
+        {
+            _trayHintShown = true;
+            _tray?.ShowNotification("NullZip is still running", "Click the tray icon to reopen the window.");
+        }
+
+        Hide();
+        WindowState = WindowState.Normal;
+    }
+
+    private void OnTrayOpenClick(object sender, RoutedEventArgs e) => ShowFromTray();
+
+    private void OnTrayPauseResumeClick(object sender, RoutedEventArgs e) => _viewModel?.PauseOrResumeActiveJob();
+
+    private void OnTrayCancelClick(object sender, RoutedEventArgs e) => _viewModel?.CancelActiveJob();
+
+    private void OnTrayCreateClick(object sender, RoutedEventArgs e)
+    {
+        ShowFromTray();
+        _viewModel?.Navigate(NavPage.Create);
+    }
+
+    private void OnTrayOpenArchiveClick(object sender, RoutedEventArgs e)
+    {
+        ShowFromTray();
+        _viewModel?.Home.OpenArchiveCommand.Execute(null);
+    }
+
+    private void OnTrayQueueClick(object sender, RoutedEventArgs e)
+    {
+        ShowFromTray();
+        _viewModel?.Navigate(NavPage.Queue);
+    }
+
+    private void OnTrayExitClick(object sender, RoutedEventArgs e) => Application.Current?.Shutdown();
 
     private void OnNavigationChanged()
     {
@@ -278,7 +478,17 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnMinimizeClick(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+    private void OnMinimizeClick(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel?.Settings.MinimizeToTray == true)
+        {
+            HideToTray();
+        }
+        else
+        {
+            WindowState = WindowState.Minimized;
+        }
+    }
 
     private void OnMaximizeClick(object sender, RoutedEventArgs e) =>
         WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
@@ -287,12 +497,15 @@ public partial class MainWindow : Window
 
     private void OnWindowStateChanged(object? sender, EventArgs e)
     {
-        if (MaximizeIcon is null)
+        if (MaximizeIcon is not null)
         {
-            return;
+            MaximizeIcon.Data = (Geometry)FindResource(WindowState == WindowState.Maximized ? "IconRestore" : "IconMaximize");
         }
 
-        MaximizeIcon.Data = (Geometry)FindResource(WindowState == WindowState.Maximized ? "IconRestore" : "IconMaximize");
+        if (WindowState == WindowState.Minimized && _viewModel?.Settings.MinimizeToTray == true && IsVisible)
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(HideToTray));
+        }
     }
 
     private void OnWindowDragOver(object sender, DragEventArgs e)

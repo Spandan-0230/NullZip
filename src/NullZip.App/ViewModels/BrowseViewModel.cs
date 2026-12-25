@@ -239,6 +239,9 @@ public sealed class BrowseViewModel : ObservableObject
     public ICommand ToggleFavoriteCommand { get; }
     public ICommand CopyPathCommand { get; }
 
+    /// <summary>Runs the same destination and Power Draw prompts as the Extract all button.</summary>
+    public Task PromptExtractAllAsync() => ExtractAsync(all: true);
+
     public async Task OpenArchiveAsync(string path, string? password = null, bool promptOnPasswordError = true)
     {
         if (string.IsNullOrWhiteSpace(path))

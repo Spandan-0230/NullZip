@@ -67,7 +67,7 @@
       <StackPanel>
         <TextBlock Text="SETTINGS" Style="{StaticResource NzOverline}"/>
         <TextBlock Text="Tune it your way." Style="{StaticResource NzPageTitle}" Margin="0,7,0,0"/>
-        <TextBlock Text="Power, defaults, motion, and privacy — every choice is saved locally on this PC." Style="{StaticResource NzMuted}" Margin="0,7,0,0"/>
+        <TextBlock Text="Power, defaults, Explorer integration, motion, and privacy — every choice is saved locally on this PC." Style="{StaticResource NzMuted}" Margin="0,7,0,0"/>
       </StackPanel>
 
       <!-- Power Draw -->
@@ -224,15 +224,99 @@
 
             <Border Style="{StaticResource NzDivider}" Margin="0,12,0,12"/>
 
-            <CheckBox Style="{StaticResource NzSwitch}" IsChecked="{Binding ToastsEnabled, Mode=TwoWay}">
+            <CheckBox Style="{StaticResource NzSwitch}" IsChecked="{Binding ToastsEnabled, Mode=TwoWay}" AutomationProperties.Name="Notifications">
               <StackPanel Margin="0,0,12,0">
-                <TextBlock Text="In-app notifications" FontSize="13" FontWeight="Medium" Foreground="#FFFFFF"/>
-                <TextBlock Text="Show a small confirmation when a job finishes or a choice is saved." Style="{StaticResource NzHint}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                <TextBlock Text="Notifications" FontSize="13" FontWeight="Medium" Foreground="#FFFFFF"/>
+                <TextBlock Text="Show in-app confirmations, plus Windows notifications while NullZip is minimized or in the background." Style="{StaticResource NzHint}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+              </StackPanel>
+            </CheckBox>
+
+            <Border Style="{StaticResource NzDivider}" Margin="0,12,0,12"/>
+
+            <CheckBox Style="{StaticResource NzSwitch}" IsChecked="{Binding MinimizeToTray, Mode=TwoWay}" AutomationProperties.Name="Minimize to the system tray">
+              <StackPanel Margin="0,0,12,0">
+                <TextBlock Text="Minimize to the system tray" FontSize="13" FontWeight="Medium" Foreground="#FFFFFF"/>
+                <TextBlock Text="Minimizing hides the window to the tray icon while jobs keep running. Click the icon to restore." Style="{StaticResource NzHint}" Margin="0,2,0,0" TextWrapping="Wrap"/>
               </StackPanel>
             </CheckBox>
           </StackPanel>
         </Border>
       </Grid>
+
+      <!-- Windows integration (Explorer) -->
+      <Border Background="#0A0A0A" BorderBrush="#1C1C1C" BorderThickness="1" CornerRadius="16" Padding="18,16" Margin="0,16,0,0">
+        <StackPanel>
+          <Grid Margin="2,0,2,13">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Margin="0,0,16,0">
+              <TextBlock Text="Windows integration" FontSize="15" FontWeight="SemiBold"/>
+              <TextBlock Text="Add NullZip to Explorer and archive files. Everything is stored under your Windows user account — no administrator rights and no restart required." Style="{StaticResource NzHint}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
+            <Border Grid.Column="1" Background="#141414" BorderBrush="#2A2A2A" BorderThickness="1" CornerRadius="8" Padding="10,5" VerticalAlignment="Top">
+              <TextBlock Text="{Binding ShellStatusText}" FontSize="11" Foreground="#B8B8B8"/>
+            </Border>
+          </Grid>
+
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="12"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Background="#0D0D0D" BorderBrush="#1F1F1F" BorderThickness="1" CornerRadius="12" Padding="16,13">
+              <StackPanel>
+                <CheckBox Style="{StaticResource NzSwitch}" IsChecked="{Binding ContextMenusEnabled, Mode=TwoWay}" AutomationProperties.Name="Explorer context menus">
+                  <StackPanel Margin="0,0,12,0">
+                    <TextBlock Text="Explorer context menus" FontSize="13" FontWeight="Medium" Foreground="#FFFFFF"/>
+                    <TextBlock Text="Compress with NullZip on files and folders, plus Open with NullZip and Extract with NullZip on archives. On Windows 11 these live under Show more options." Style="{StaticResource NzHint}" Margin="0,3,0,0" TextWrapping="Wrap" LineHeight="17"/>
+                  </StackPanel>
+                </CheckBox>
+
+                <Border Style="{StaticResource NzDivider}" Margin="0,13,0,13"/>
+
+                <CheckBox Style="{StaticResource NzSwitch}" IsChecked="{Binding AssociationsEnabled, Mode=TwoWay}" AutomationProperties.Name="Archive file associations">
+                  <StackPanel Margin="0,0,12,0">
+                    <TextBlock Text="Archive file associations" FontSize="13" FontWeight="Medium" Foreground="#FFFFFF"/>
+                    <TextBlock Text="Offer NullZip in Open with and claim archive extensions where Windows allows. Windows 10 and 11 may still ask you to confirm default apps." Style="{StaticResource NzHint}" Margin="0,3,0,0" TextWrapping="Wrap" LineHeight="17"/>
+                  </StackPanel>
+                </CheckBox>
+
+                <Border Style="{StaticResource NzDivider}" Margin="0,13,0,13"/>
+
+                <Button Style="{StaticResource NzSecondaryButton}" Command="{Binding OpenDefaultAppsCommand}" HorizontalAlignment="Left" MinWidth="200" AutomationProperties.Name="Open Windows default apps">
+                  <StackPanel Orientation="Horizontal">
+                    <Path Data="{StaticResource IconSettings}" Stroke="#FFFFFF" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <TextBlock Text="Open Windows default apps"/>
+                  </StackPanel>
+                </Button>
+                <TextBlock Text="Windows 11 protects default handlers. Use Default apps to confirm NullZip for .7z, .zip, .rar, and other formats." Style="{StaticResource NzHint}" Margin="0,9,0,0" TextWrapping="Wrap"/>
+              </StackPanel>
+            </Border>
+
+            <Border Grid.Column="2" Background="#0D0D0D" BorderBrush="#1F1F1F" BorderThickness="1" CornerRadius="12" Padding="16,14">
+              <StackPanel>
+                <TextBlock Text="WHAT GETS ADDED" FontSize="9.5" FontWeight="SemiBold" Foreground="#666666"/>
+                <TextBlock Text="Compress with NullZip" FontSize="12.5" FontWeight="Medium" Foreground="#E8E8E8" Margin="0,10,0,0"/>
+                <TextBlock Text="Right-click one or more files or folders, or the empty background of a folder." Style="{StaticResource NzHint}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                <TextBlock Text="Open with NullZip · Extract with NullZip" FontSize="12.5" FontWeight="Medium" Foreground="#E8E8E8" Margin="0,10,0,0"/>
+                <TextBlock Text="Right-click archive files. Extract opens the destination and Power Draw prompts instead of unpacking silently." Style="{StaticResource NzHint}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+
+                <Border Style="{StaticResource NzDivider}" Margin="0,13,0,11"/>
+
+                <TextBlock Text="COMMANDS POINT TO" FontSize="9.5" FontWeight="SemiBold" Foreground="#666666"/>
+                <Border Background="#141414" BorderBrush="#252525" BorderThickness="1" CornerRadius="8" Padding="9,6" Margin="0,6,0,0">
+                  <TextBlock Text="{Binding ShellExePath}" FontFamily="{StaticResource NzMono}" FontSize="10.5" Foreground="#A8A8A8" TextTrimming="CharacterEllipsis" ToolTip="{Binding ShellExePath}"/>
+                </Border>
+                <TextBlock Text="Re-install or move NullZip.exe, then toggle these switches again so Explorer verbs point at the new location." Style="{StaticResource NzHint}" Margin="0,8,0,0" TextWrapping="Wrap"/>
+              </StackPanel>
+            </Border>
+          </Grid>
+        </StackPanel>
+      </Border>
 
       <!-- About & data -->
       <Border Background="#0A0A0A" BorderBrush="#1C1C1C" BorderThickness="1" CornerRadius="16" Padding="18,16" Margin="0,14,0,0">

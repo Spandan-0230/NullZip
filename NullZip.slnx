@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/NullZip.App/NullZip.App.csproj" />
     <Project Path="src/NullZip.Core/NullZip.Core.csproj" />
+    <Project Path="src/NullZip.Setup/NullZip.Setup.csproj" />
     <Project Path="src/NullZip.Worker/NullZip.Worker.csproj" />
   </Folder>
   <Folder Name="/tests/">
