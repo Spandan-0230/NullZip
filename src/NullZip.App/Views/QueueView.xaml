@@ -190,7 +190,7 @@
                   <StackPanel Grid.Column="1" Orientation="Horizontal">
                     <Button Style="{StaticResource NzPrimaryButton}" MinHeight="32" Padding="13,0" FontSize="12" Margin="0,0,6,0"
                             Command="{Binding DataContext.PauseCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"
-                            Visibility="{Binding CanPause, Converter={StaticResource BoolToVis}}" ToolTip="Pause this job">
+                            Visibility="{Binding CanPause, Converter={StaticResource BoolToVis}}" ToolTip="Pause this job" AutomationProperties.Name="Pause job">
                       <StackPanel Orientation="Horizontal">
                         <Path Data="{StaticResource IconPause}" Stroke="#000000" StrokeThickness="2" StrokeStartLineCap="Round" Width="11" Height="11" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,6,0"/>
                         <TextBlock Text="Pause"/>
@@ -198,7 +198,7 @@
                     </Button>
                     <Button Style="{StaticResource NzPrimaryButton}" MinHeight="32" Padding="13,0" FontSize="12" Margin="0,0,6,0"
                             Command="{Binding DataContext.ResumeCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"
-                            Visibility="{Binding CanResume, Converter={StaticResource BoolToVis}}" ToolTip="Resume this job">
+                            Visibility="{Binding CanResume, Converter={StaticResource BoolToVis}}" ToolTip="Resume this job" AutomationProperties.Name="Resume job">
                       <StackPanel Orientation="Horizontal">
                         <Path Data="{StaticResource IconPlay}" Fill="#000000" Width="11" Height="11" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,6,0"/>
                         <TextBlock Text="Resume"/>
@@ -209,7 +209,7 @@
                             Visibility="{Binding CanCancel, Converter={StaticResource BoolToVis}}" ToolTip="Cancel this job"/>
                     <Button Style="{StaticResource NzSecondaryButton}" MinHeight="32" Padding="12,0" FontSize="12" Margin="0,0,6,0"
                             Command="{Binding DataContext.RetryCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"
-                            Visibility="{Binding IsFinished, Converter={StaticResource BoolToVis}}" ToolTip="Run this job again with a new Power Draw choice">
+                            Visibility="{Binding IsFinished, Converter={StaticResource BoolToVis}}" ToolTip="Run this job again with a new Power Draw choice" AutomationProperties.Name="Retry job">
                       <StackPanel Orientation="Horizontal">
                         <Path Data="{StaticResource IconRefresh}" Stroke="#FFFFFF" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="12" Height="12" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,6,0"/>
                         <TextBlock Text="Retry"/>

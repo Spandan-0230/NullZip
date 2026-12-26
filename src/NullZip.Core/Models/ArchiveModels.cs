@@ -1,3 +1,6 @@
+using System.Text.RegularExpressions;
+using NullZip.Core.Engine.SevenZip;
+
 namespace NullZip.Core.Models;
 
 public sealed record ArchiveEntryInfo(
@@ -48,9 +51,12 @@ public sealed class ArchiveFormatOption
 
 public static class ArchiveFormatCatalog
 {
+    private static readonly Regex SplitSevenZipName = new(@"\.7z\.\d{3,}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex SplitSfxName = new(@"\.exe\.\d{3,}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     public static IReadOnlyList<ArchiveFormatOption> All { get; } =
     [
-        new() { Id = "7z", Name = "7z", Extension = ".7z", Description = "Best compression. LZMA2, optional encrypted headers on read.", CanCreate = true },
+        new() { Id = "7z", Name = "7z", Extension = ".7z", Description = "Best compression. LZMA with solid blocks, AES-256 encryption, volumes and SFX.", CanCreate = true },
         new() { Id = "zip", Name = "ZIP", Extension = ".zip", Description = "Universal compatibility. Deflate with Zip64 support.", CanCreate = true },
         new() { Id = "tar", Name = "TAR", Extension = ".tar", Description = "Uncompressed POSIX archive for pipelines.", CanCreate = true },
         new() { Id = "tar.gz", Name = "TAR.GZ", Extension = ".tar.gz", Description = "TAR with GZip compression.", CanCreate = true },
@@ -70,6 +76,16 @@ public static class ArchiveFormatCatalog
     public static bool IsSupportedArchiveExtension(string path)
     {
         var name = Path.GetFileName(path).ToLowerInvariant();
+        if (SplitSevenZipName.IsMatch(name) || SplitSfxName.IsMatch(name))
+        {
+            return true;
+        }
+
+        if (name.EndsWith(".exe"))
+        {
+            return File.Exists(path) && SevenZipArchive.IsSevenZipFile(path);
+        }
+
         return name.EndsWith(".7z") || name.EndsWith(".zip") || name.EndsWith(".rar") ||
                name.EndsWith(".tar") || name.EndsWith(".tar.gz") || name.EndsWith(".tgz") ||
                name.EndsWith(".tar.bz2") || name.EndsWith(".tbz2") || name.EndsWith(".tbz") ||
@@ -93,7 +109,7 @@ public static class ArchiveFormatCatalog
         if (name.EndsWith(".tar.zst") || name.EndsWith(".tzst")) return "tar.zst";
         if (name.EndsWith(".tar.lz")) return "tar.lz";
         if (name.EndsWith(".tar")) return "tar";
-        if (name.EndsWith(".7z")) return "7z";
+        if (name.EndsWith(".7z") || SplitSevenZipName.IsMatch(name)) return "7z";
         if (name.EndsWith(".zip") || name.EndsWith(".jar") || name.EndsWith(".apk") || name.EndsWith(".docx") || name.EndsWith(".xlsx") || name.EndsWith(".pptx") || name.EndsWith(".epub") || name.EndsWith(".nupkg")) return "zip";
         if (name.EndsWith(".rar")) return "rar";
         if (name.EndsWith(".gz") || name.EndsWith(".gzip")) return "gz";

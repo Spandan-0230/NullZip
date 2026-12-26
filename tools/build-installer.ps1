@@ -19,26 +19,42 @@ foreach ($dir in @($payloadDir, $publishRoot, $setupRoot, $distDir)) {
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $appProject = Join-Path $root 'src\NullZip.App\NullZip.App.csproj'
 $setupProject = Join-Path $root 'src\NullZip.Setup\NullZip.Setup.csproj'
+$sfxProject = Join-Path $root 'src\NullZip.Sfx\NullZip.Sfx.csproj'
+$sfxRoot = Join-Path $artifacts 'sfx'
 
 foreach ($rid in $Runtimes) {
     $pubDir = Join-Path $publishRoot $rid
     $setupOut = Join-Path $setupRoot $rid
+    $sfxOut = Join-Path $sfxRoot $rid
     $zip = Join-Path $payloadDir "$rid.zip"
     $setupExe = Join-Path $distDir "NullZipSetup-$rid.exe"
 
     if (Test-Path $pubDir) { Remove-Item -Recurse -Force $pubDir }
     if (Test-Path $setupOut) { Remove-Item -Recurse -Force $setupOut }
+    if (Test-Path $sfxOut) { Remove-Item -Recurse -Force $sfxOut }
     if (Test-Path $zip) { Remove-Item -Force $zip }
 
     Write-Host "Publishing NullZip for $rid..."
     dotnet publish $appProject -c $Configuration -r $rid --self-contained true -o $pubDir -p:DebugType=none -p:DebugSymbols=false
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed for NullZip.App ($rid)." }
 
+    Write-Host "Publishing SFX stub for $rid..."
+    dotnet publish $sfxProject -c $Configuration -r $rid --self-contained true -o $sfxOut -p:DebugType=none -p:DebugSymbols=false
+    if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed for NullZip.Sfx ($rid)." }
+    $sfxStub = Join-Path $sfxOut 'NullZipSfx.exe'
+    if (-not (Test-Path $sfxStub)) {
+        throw "NullZipSfx.exe was not produced for $rid."
+    }
+    Copy-Item $sfxStub (Join-Path $pubDir 'NullZipSfx.exe') -Force
+
     if (-not (Test-Path (Join-Path $pubDir 'NullZip.exe'))) {
         throw "NullZip.exe is missing from the publish output for $rid."
     }
     if (-not (Test-Path (Join-Path $pubDir 'worker\NullZip.Worker.exe'))) {
         throw "NullZip.Worker.exe is missing from the publish output for $rid."
+    }
+    if (-not (Test-Path (Join-Path $pubDir 'NullZipSfx.exe'))) {
+        throw "NullZipSfx.exe is missing from the publish output for $rid."
     }
 
     Write-Host "Packing application payload for $rid..."

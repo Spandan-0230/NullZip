@@ -590,11 +590,16 @@ public sealed class JobManager
             var jobObject = new JobObject(job.PowerPlan.MemoryBudgetBytes);
             job.Process = process;
             job.JobObject = jobObject;
-            job.StartedAt = DateTime.Now;
-            job.LastProgressTick = DateTime.UtcNow;
-            job.Status = JobStatus.Running;
-            job.Phase = "Starting";
-            StateChanged?.Invoke();
+            // Update bound job state and notify listeners on the UI thread: raising command
+            // CanExecuteChanged off-thread makes WPF throw an invalid cross-thread access error.
+            _dispatcher.Invoke(() =>
+            {
+                job.StartedAt = DateTime.Now;
+                job.LastProgressTick = DateTime.UtcNow;
+                job.Status = JobStatus.Running;
+                job.Phase = "Starting";
+                StateChanged?.Invoke();
+            });
 
             if (!process.Start())
             {

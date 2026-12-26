@@ -84,6 +84,12 @@ public sealed class QueueViewModel : ObservableObject
         Raise(nameof(QueuedCount));
         Raise(nameof(SummaryText));
         (ClearFinishedCommand as RelayCommand)?.RaiseCanExecuteChanged();
+        (PauseCommand as RelayCommand)?.RaiseCanExecuteChanged();
+        (ResumeCommand as RelayCommand)?.RaiseCanExecuteChanged();
+        (CancelCommand as RelayCommand)?.RaiseCanExecuteChanged();
+        (RemoveCommand as RelayCommand)?.RaiseCanExecuteChanged();
+        (RetryCommand as RelayCommand)?.RaiseCanExecuteChanged();
+        (OpenOutputCommand as RelayCommand)?.RaiseCanExecuteChanged();
     }
 
     private void Retry(JobItem job)
@@ -96,6 +102,22 @@ public sealed class QueueViewModel : ObservableObject
             JobKind.Extract => $"{(source.SelectedEntries is { Count: > 0 } ? "Selected entries" : "All entries")}  →  {source.OutputPath}",
             _ => $"Verify integrity · {Path.GetFileName(source.InputPath ?? "archive")}"
         };
+
+        var password = source.Password;
+        if (source.Operation is WorkerOperation.Extract or WorkerOperation.Test &&
+            job.Status == JobStatus.Failed &&
+            NullZip.Core.Engine.ArchiveErrorFormatter.IsPasswordRelated(new InvalidOperationException(job.Message ?? string.Empty)))
+        {
+            var entered = PasswordDialog.Prompt(
+                System.Windows.Application.Current?.MainWindow,
+                Path.GetFileName(source.InputPath ?? "archive"),
+                retry: !string.IsNullOrEmpty(password));
+            if (string.IsNullOrEmpty(entered))
+            {
+                return;
+            }
+            password = entered;
+        }
 
         var mode = PowerDrawDialog.Prompt(
             System.Windows.Application.Current?.MainWindow,
@@ -116,7 +138,12 @@ public sealed class QueueViewModel : ObservableObject
             Sources = [.. source.Sources],
             FormatId = source.FormatId,
             CompressionLevel = source.CompressionLevel,
-            Password = source.Password,
+            Password = password,
+            EncryptHeaders = source.EncryptHeaders,
+            Solid = source.Solid,
+            VolumeSizeBytes = source.VolumeSizeBytes,
+            CreateSfx = source.CreateSfx,
+            SfxStubPath = source.SfxStubPath,
             PowerMode = mode.Value.ToString(),
             Overwrite = source.Overwrite,
             PreserveFileTime = source.PreserveFileTime,

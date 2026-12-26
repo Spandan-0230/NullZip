@@ -70,6 +70,7 @@ public sealed class BrowseViewModel : ObservableObject
     private string _searchQuery = string.Empty;
     private List<EntryRow> _selectedRows = [];
     private bool _isFavorite;
+    private bool _passwordRejected;
 
     public BrowseViewModel(MainViewModel main)
     {
@@ -84,6 +85,7 @@ public sealed class BrowseViewModel : ObservableObject
         CloseCommand = new RelayCommand(Close, () => _archivePath is not null);
         ToggleFavoriteCommand = new RelayCommand(ToggleFavorite, () => IsArchiveLoaded);
         CopyPathCommand = new RelayCommand(CopyArchivePath, () => _archivePath is not null);
+        AppServices.Jobs.JobFinished += OnJobFinished;
     }
 
     public ObservableCollection<EntryRow> VisibleEntries { get; } = [];
@@ -263,6 +265,7 @@ public sealed class BrowseViewModel : ObservableObject
         _archivePath = fullPath;
         _inspection = null;
         _password = password;
+        _passwordRejected = false;
         IsArchiveLoaded = false;
         LoadError = string.Empty;
         IsLoading = true;
@@ -386,6 +389,7 @@ public sealed class BrowseViewModel : ObservableObject
         _archivePath = null;
         _inspection = null;
         _password = null;
+        _passwordRejected = false;
         IsArchiveLoaded = false;
         LoadError = string.Empty;
         CurrentFolder = string.Empty;
@@ -465,6 +469,11 @@ public sealed class BrowseViewModel : ObservableObject
         }
 
         var scope = all ? "All entries" : $"{selectedKeys!.Count} selected {(selectedKeys.Count == 1 ? "item" : "items")}";
+        if (!EnsurePassword())
+        {
+            return;
+        }
+
         var mode = PowerDrawDialog.Prompt(
             System.Windows.Application.Current?.MainWindow,
             $"Extract {ArchiveName}",
@@ -504,6 +513,11 @@ public sealed class BrowseViewModel : ObservableObject
             return;
         }
 
+        if (!EnsurePassword())
+        {
+            return;
+        }
+
         var mode = PowerDrawDialog.Prompt(
             System.Windows.Application.Current?.MainWindow,
             $"Test {ArchiveName}",
@@ -528,6 +542,69 @@ public sealed class BrowseViewModel : ObservableObject
         AppServices.Jobs.Enqueue(request, $"Test {ArchiveName}", Path.GetDirectoryName(_archivePath) ?? string.Empty, mode.Value);
         _main.ShowToast("Integrity test queued", $"{ArchiveName} · {mode.Value}", "IconShield");
         _main.Navigate(NavPage.Queue);
+    }
+
+    private bool EnsurePassword()
+    {
+        if (_inspection is null || !_inspection.IsEncrypted || !string.IsNullOrEmpty(_password))
+        {
+            return true;
+        }
+
+        var entered = PasswordDialog.Prompt(
+            System.Windows.Application.Current?.MainWindow,
+            ArchiveName,
+            _passwordRejected);
+        if (string.IsNullOrEmpty(entered))
+        {
+            return false;
+        }
+
+        _password = entered;
+        _passwordRejected = false;
+        return true;
+    }
+
+    private void OnJobFinished(JobItem job)
+    {
+        if (job.Status != JobStatus.Failed || _archivePath is null)
+        {
+            return;
+        }
+        if (job.Request.Operation is not (WorkerOperation.Extract or WorkerOperation.Test))
+        {
+            return;
+        }
+
+        var input = job.Request.InputPath;
+        if (string.IsNullOrWhiteSpace(input))
+        {
+            return;
+        }
+
+        string fullInput;
+        try
+        {
+            fullInput = Path.GetFullPath(input);
+        }
+        catch
+        {
+            return;
+        }
+
+        if (!string.Equals(fullInput, _archivePath, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var message = job.Message ?? string.Empty;
+        if (message.Contains("password", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("encrypt", StringComparison.OrdinalIgnoreCase))
+        {
+            // Let the next Extract or Test ask again, flagging the previous attempt as incorrect.
+            _password = null;
+            _passwordRejected = true;
+        }
     }
 
     private void RebuildRows()

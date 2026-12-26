@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>NullZip.Sfx</RootNamespace>
+    <AssemblyName>NullZipSfx</AssemblyName>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- NativeAOT gives the smallest stub on x64. ARM64 NativeAOT needs ARM64 C++ build tools;
+         when those are not installed we fall back to a compressed self-contained single file. -->
+    <PublishAot Condition="'$(RuntimeIdentifier)' == 'win-x64'">true</PublishAot>
+    <StripSymbols Condition="'$(RuntimeIdentifier)' == 'win-x64'">true</StripSymbols>
+    <OptimizationPreference Condition="'$(RuntimeIdentifier)' == 'win-x64'">Size</OptimizationPreference>
+    <PublishSingleFile Condition="'$(RuntimeIdentifier)' == 'win-arm64'">true</PublishSingleFile>
+    <SelfContained Condition="'$(RuntimeIdentifier)' == 'win-arm64'">true</SelfContained>
+    <PublishTrimmed Condition="'$(RuntimeIdentifier)' == 'win-arm64'">true</PublishTrimmed>
+    <TrimMode Condition="'$(RuntimeIdentifier)' == 'win-arm64'">full</TrimMode>
+    <EnableCompressionInSingleFile Condition="'$(RuntimeIdentifier)' == 'win-arm64'">true</EnableCompressionInSingleFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NullZip.Core\NullZip.Core.csproj" />
+  </ItemGroup>
+</Project>

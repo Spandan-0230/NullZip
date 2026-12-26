@@ -35,7 +35,23 @@
     </ItemGroup>
     <Copy SourceFiles="@(WorkerFiles)" DestinationFiles="@(WorkerFiles->'$(OutDir)worker\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
+  <Target Name="CopySfxStub" AfterTargets="Build">
+    <PropertyGroup>
+      <SfxStubRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</SfxStubRid>
+      <SfxStubRid Condition="'$(SfxStubRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</SfxStubRid>
+      <SfxStubSource>$(MSBuildProjectDirectory)\..\..\artifacts\sfx\$(SfxStubRid)\NullZipSfx.exe</SfxStubSource>
+    </PropertyGroup>
+    <Copy SourceFiles="$(SfxStubSource)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="Exists('$(SfxStubSource)')" />
+  </Target>
   <Target Name="PublishWorker" AfterTargets="Publish">
     <MSBuild Projects="..\NullZip.Worker\NullZip.Worker.csproj" Targets="Publish" Properties="Configuration=$(Configuration);RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=true;PublishDir=$(PublishDir)worker\" />
+  </Target>
+  <Target Name="CopySfxStubOnPublish" AfterTargets="Publish">
+    <PropertyGroup>
+      <SfxStubRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</SfxStubRid>
+      <SfxStubRid Condition="'$(SfxStubRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</SfxStubRid>
+      <SfxStubSource>$(MSBuildProjectDirectory)\..\..\artifacts\sfx\$(SfxStubRid)\NullZipSfx.exe</SfxStubSource>
+    </PropertyGroup>
+    <Copy SourceFiles="$(SfxStubSource)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" Condition="Exists('$(SfxStubSource)')" />
   </Target>
 </Project>

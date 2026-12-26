@@ -1,5 +1,8 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
+using NullZip.Core.Engine.SevenZip;
 using NullZip.Core.Models;
 using NullZip.Core.Power;
 using NullZip.Core.Worker;
@@ -18,6 +21,9 @@ namespace NullZip.Core.Engine;
 public sealed class ArchiveEngine
 {
     private const int DefaultBufferSize = 256 * 1024;
+    private static readonly Regex SevenZipCandidateName = new(
+        @"\.(7z|exe)(\.\d{3,})?$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly HashSet<string> ReaderFirstExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".tgz", ".tbz", ".tbz2", ".txz", ".tzst", ".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst", ".tar.lz"
@@ -41,12 +47,34 @@ public sealed class ArchiveEngine
         }
 
         var fullPath = Path.GetFullPath(archivePath);
+        fullPath = ResolveArchiveInputPath(fullPath);
         if (!File.Exists(fullPath))
         {
             throw new FileNotFoundException("The archive no longer exists.", fullPath);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+        if (IsSevenZipCandidate(fullPath))
+        {
+            try
+            {
+                if (SevenZipArchive.TryOpen(fullPath, password, cancellationToken, out var sevenZip))
+                {
+                    using (sevenZip)
+                    {
+                        return InspectSevenZip(sevenZip!.ArchivePath, sevenZip, cancellationToken);
+                    }
+                }
+            }
+            catch (SevenZipUnsupportedFeatureException)
+            {
+                // The in-house reader handles a subset of 7z coders; SharpCompress covers the rest.
+            }
+
+            // A multi-volume SFX stub is a standalone .exe next to name.7z.001/.002/...
+            fullPath = VolumeStore.FindSfxPayloadFirstVolume(fullPath) ?? fullPath;
+        }
+
         var options = CreateReaderOptions(password);
         using var session = OpenSession(fullPath, options, preferReader: PreferReader(fullPath));
         var entries = new List<ArchiveEntryInfo>();
@@ -69,9 +97,55 @@ public sealed class ArchiveEngine
             ArchivePath = fullPath,
             FormatId = formatId,
             FormatName = ArchiveFormatCatalog.DisplayName(formatId),
-            ArchiveSize = new FileInfo(fullPath).Length,
+            ArchiveSize = GetArchiveSize(fullPath),
             IsSolid = isSolid,
             IsEncrypted = isEncrypted,
+            TotalUncompressedSize = entries.Where(e => !e.IsDirectory).Sum(e => Math.Max(0, e.Size)),
+            Entries = entries
+        };
+    }
+
+    private static ArchiveInspection InspectSevenZip(string path, SevenZipArchive archive, CancellationToken cancellationToken)
+    {
+        var entries = new List<ArchiveEntryInfo>(archive.Files.Count);
+        var solidFolders = archive.Header.MainStreams?.Folders;
+        var streams = archive.Header.MainStreams?.Streams;
+        foreach (var file in archive.Files)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var isSolidEntry = false;
+            if (!file.IsEmptyStream &&
+                file.FolderIndex >= 0 &&
+                solidFolders is not null &&
+                file.FolderIndex < solidFolders.Count &&
+                solidFolders[file.FolderIndex].StreamCount > 1 &&
+                streams is not null &&
+                file.StreamIndex >= 0 &&
+                file.StreamIndex < streams.Count &&
+                streams[file.StreamIndex].Offset > 0)
+            {
+                isSolidEntry = true;
+            }
+
+            entries.Add(new ArchiveEntryInfo(
+                file.Name,
+                file.IsDirectory,
+                file.IsDirectory ? 0 : Math.Max(0, file.Size),
+                file.IsDirectory ? 0 : Math.Max(0, file.CompressedSize),
+                file.LastModified?.ToLocalTime(),
+                archive.HasEncryptedData,
+                isSolidEntry,
+                null));
+        }
+
+        return new ArchiveInspection
+        {
+            ArchivePath = path,
+            FormatId = "7z",
+            FormatName = ArchiveFormatCatalog.DisplayName("7z"),
+            ArchiveSize = archive.ArchiveSize,
+            IsSolid = archive.IsSolid,
+            IsEncrypted = archive.IsEncrypted,
             TotalUncompressedSize = entries.Where(e => !e.IsDirectory).Sum(e => Math.Max(0, e.Size)),
             Entries = entries
         };
@@ -143,6 +217,12 @@ public sealed class ArchiveEngine
         var tempPath = Path.Combine(outputDirectory, $".{Path.GetFileName(outputPath)}.{Guid.NewGuid():N}.nzpart");
         var bufferSize = Math.Clamp(request.BufferSizeKb, 64, 4096) * 1024;
         var level = Math.Clamp(request.CompressionLevel, 1, 9);
+        if (format.Id == "7z")
+        {
+            return ExecuteCreateSevenZip(
+                request, onProgress, pause, cancellationToken, entries, outputPath, level, bufferSize, plan, totalBytes, fileCount);
+        }
+
         var (archiveType, writerOptions) = CreateWriterOptions(format.Id, level, bufferSize);
 
         var stopwatch = Stopwatch.StartNew();
@@ -164,7 +244,7 @@ public sealed class ArchiveEngine
 
                     if (item.IsDirectory)
                     {
-                        writer.WriteDirectory(item.EntryName.TrimEnd('/'), DateTime.UtcNow);
+                        writer.WriteDirectory(item.EntryName.TrimEnd('/'), item.LastWriteTimeUtc);
                         continue;
                     }
 
@@ -177,7 +257,7 @@ public sealed class ArchiveEngine
                         progress.Report(item.EntryName, done, entriesDone, Interlocked.Read(ref bytesWritten));
                     }))
                     {
-                        writer.Write(item.EntryName, tracked, File.GetLastWriteTimeUtc(sourcePath));
+                        writer.Write(item.EntryName, tracked, item.LastWriteTimeUtc);
                     }
 
                     entriesDone++;
@@ -212,6 +292,253 @@ public sealed class ArchiveEngine
         };
     }
 
+    private static WorkerEvent ExecuteCreateSevenZip(
+        WorkerRequest request,
+        Action<WorkerEvent>? onProgress,
+        PauseController pause,
+        CancellationToken cancellationToken,
+        List<CreateEntry> planEntries,
+        string outputPath,
+        int level,
+        int bufferSize,
+        PowerPlan plan,
+        long totalBytes,
+        int fileCount)
+    {
+        var volumeSize = request.VolumeSizeBytes;
+        if (volumeSize > 0 && volumeSize < 16 * 1024)
+        {
+            throw new ArgumentException("Volume size must be at least 16 KB.");
+        }
+
+        byte[]? stub = request.CreateSfx ? File.ReadAllBytes(ResolveSfxStubPath(request.SfxStubPath)) : null;
+        var basePath = volumeSize > 0 ? SevenZipVolumeOutput.GetBasePath(outputPath) : outputPath;
+        if (stub is not null && !basePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("Self-extracting archives must use the .exe extension.");
+        }
+
+        var outputDirectory = Path.GetDirectoryName(basePath) ?? Environment.CurrentDirectory;
+        Directory.CreateDirectory(outputDirectory);
+        var tempPath = Path.Combine(outputDirectory, $".{Path.GetFileName(basePath)}.{Guid.NewGuid():N}.nzpart");
+
+        var entries = new List<SevenZipWriteEntry>(planEntries.Count);
+        foreach (var item in planEntries)
+        {
+            var name = item.EntryName.TrimEnd('/');
+            if (item.IsDirectory)
+            {
+                entries.Add(new SevenZipWriteEntry
+                {
+                    EntryName = name,
+                    IsDirectory = true,
+                    LastWriteTimeUtc = item.LastWriteTimeUtc,
+                    Attributes = (uint)FileAttributes.Directory
+                });
+            }
+            else
+            {
+                var sourcePath = item.SourcePath!;
+                var info = new FileInfo(sourcePath);
+                entries.Add(new SevenZipWriteEntry
+                {
+                    EntryName = name,
+                    IsDirectory = false,
+                    SourcePath = sourcePath,
+                    Size = info.Exists ? info.Length : 0,
+                    LastWriteTimeUtc = item.LastWriteTimeUtc,
+                    Attributes = info.Exists ? (uint)info.Attributes : 0
+                });
+            }
+        }
+
+        var stopwatch = Stopwatch.StartNew();
+        var progress = new ProgressTracker(onProgress, "Compressing", plan, fileCount, totalBytes, stopwatch);
+        long bytesRead = 0;
+        long bytesWritten = 0;
+        var entriesDone = 0;
+        var currentFile = string.Empty;
+        var password = string.IsNullOrEmpty(request.Password) ? null : request.Password;
+        string firstOutputPath;
+        long finalSize;
+        var volumeCount = 0;
+        string? stubTempPath = null;
+
+        try
+        {
+            if (stub is not null && volumeSize > 0)
+            {
+                // Multi-volume SFX keeps the stub as a standalone .exe and splits only the 7z payload.
+                stubTempPath = Path.Combine(outputDirectory, $".{Path.GetFileName(basePath)}.{Guid.NewGuid():N}.nzpart");
+                File.WriteAllBytes(stubTempPath, stub);
+            }
+
+            var writeOptions = new SevenZipWriteOptions
+            {
+                CompressionLevel = level,
+                BufferSize = bufferSize,
+                Password = password,
+                EncryptHeaders = request.EncryptHeaders && password is not null,
+                Solid = request.Solid,
+                SfxStub = volumeSize > 0 ? null : stub,
+                Checkpoint = () =>
+                {
+                    pause.WaitIfPaused(cancellationToken);
+                    cancellationToken.ThrowIfCancellationRequested();
+                },
+                OnEntryStarted = entry =>
+                {
+                    currentFile = entry.EntryName;
+                    progress.SetFile(entry.EntryName, force: true);
+                },
+                OnDataRead = read =>
+                {
+                    var done = Interlocked.Add(ref bytesRead, read);
+                    progress.Report(currentFile, done, Volatile.Read(ref entriesDone), Interlocked.Read(ref bytesWritten));
+                },
+                OnEntryCompleted = entry =>
+                {
+                    var done = Interlocked.Increment(ref entriesDone);
+                    progress.Report(entry.EntryName, Interlocked.Read(ref bytesRead), done, Interlocked.Read(ref bytesWritten), force: true);
+                }
+            };
+
+            using (var fileStream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, bufferSize, FileOptions.SequentialScan))
+            using (var counting = new CountingWriteStream(fileStream, count => Interlocked.Add(ref bytesWritten, count)))
+            {
+                _ = SevenZipArchiveWriter.Write(counting, entries, writeOptions);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            if (volumeSize > 0)
+            {
+                var volumeBasePath = stub is not null ? Path.ChangeExtension(basePath, ".7z") : basePath;
+                var split = SevenZipVolumeOutput.SplitAndPublish(tempPath, volumeBasePath, volumeSize, () =>
+                {
+                    pause.WaitIfPaused(cancellationToken);
+                    cancellationToken.ThrowIfCancellationRequested();
+                });
+                if (stub is not null)
+                {
+                    File.Move(stubTempPath!, basePath, overwrite: true);
+                    stubTempPath = null;
+                    firstOutputPath = basePath;
+                    finalSize = split.TotalBytes + stub.Length;
+                }
+                else
+                {
+                    firstOutputPath = split.FirstVolumePath;
+                    finalSize = split.TotalBytes;
+                }
+                volumeCount = split.VolumeCount;
+            }
+            else
+            {
+                File.Move(tempPath, outputPath, overwrite: true);
+                firstOutputPath = outputPath;
+                finalSize = new FileInfo(outputPath).Length;
+            }
+        }
+        catch
+        {
+            TryDeleteFile(tempPath);
+            if (stubTempPath is not null)
+            {
+                TryDeleteFile(stubTempPath);
+            }
+            throw;
+        }
+        finally
+        {
+            TryDeleteFile(tempPath);
+            if (stubTempPath is not null)
+            {
+                TryDeleteFile(stubTempPath);
+            }
+        }
+
+        stopwatch.Stop();
+        progress.Complete(fileCount, finalSize);
+        var message = $"Created {Path.GetFileName(firstOutputPath)}" +
+                      (volumeCount > 1 ? $" · {volumeCount} volumes" : string.Empty);
+        return new WorkerEvent
+        {
+            Type = "result",
+            Success = true,
+            OutputPath = firstOutputPath,
+            Entries = fileCount,
+            InputBytes = totalBytes,
+            OutputBytes = finalSize,
+            Ratio = totalBytes > 0 ? (double)finalSize / totalBytes : 0,
+            ElapsedMs = stopwatch.ElapsedMilliseconds,
+            PowerSummary = plan.Summary,
+            Message = message
+        };
+    }
+
+    private static string ResolveSfxStubPath(string? requested)
+    {
+        if (!string.IsNullOrWhiteSpace(requested))
+        {
+            var full = Path.GetFullPath(requested);
+            if (File.Exists(full))
+            {
+                return full;
+            }
+            throw new FileNotFoundException("The SFX stub file was not found.", full);
+        }
+
+        var architecture = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "win-arm64" : "win-x64";
+        var candidates = new List<string>();
+        void AddCandidate(string? directory, string fileName)
+        {
+            if (!string.IsNullOrWhiteSpace(directory))
+            {
+                candidates.Add(Path.Combine(directory, fileName));
+            }
+        }
+
+        var baseDirectory = AppContext.BaseDirectory;
+        AddCandidate(baseDirectory, "NullZipSfx.exe");
+        AddCandidate(Path.GetDirectoryName(Environment.ProcessPath), "NullZipSfx.exe");
+        AddCandidate(Directory.GetParent(baseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))?.FullName, "NullZipSfx.exe");
+
+        var directoryInfo = new DirectoryInfo(baseDirectory);
+        for (var i = 0; i < 8 && directoryInfo is not null; i++, directoryInfo = directoryInfo.Parent)
+        {
+            if (!File.Exists(Path.Combine(directoryInfo.FullName, "NullZip.slnx")) &&
+                !File.Exists(Path.Combine(directoryInfo.FullName, "NullZip.sln")))
+            {
+                continue;
+            }
+
+            candidates.Add(Path.Combine(directoryInfo.FullName, "artifacts", "sfx", architecture, "NullZipSfx.exe"));
+            foreach (var configuration in new[] { "Release", "Debug" })
+            {
+                candidates.Add(Path.Combine(directoryInfo.FullName, "src", "NullZip.Sfx", "bin", configuration, "net10.0", architecture, "publish", "NullZipSfx.exe"));
+                candidates.Add(Path.Combine(directoryInfo.FullName, "src", "NullZip.Sfx", "bin", configuration, "net10.0", architecture, "NullZipSfx.exe"));
+            }
+        }
+
+        foreach (var candidate in candidates)
+        {
+            try
+            {
+                var full = Path.GetFullPath(candidate);
+                if (File.Exists(full))
+                {
+                    return full;
+                }
+            }
+            catch
+            {
+                // Ignore malformed candidate paths.
+            }
+        }
+
+        throw new FileNotFoundException("The SFX module (NullZipSfx.exe) is missing. Reinstall NullZip to repair it.");
+    }
+
     private static WorkerEvent ExecuteReadOperation(WorkerRequest request, Action<WorkerEvent>? onProgress, PauseController pause, CancellationToken cancellationToken, bool testOnly)
     {
         var plan = PowerPlanner.Create(PowerPlanner.Parse(request.PowerMode));
@@ -220,7 +547,7 @@ public sealed class ArchiveEngine
             throw new ArgumentException("Choose an archive to open.");
         }
 
-        var archivePath = Path.GetFullPath(request.InputPath);
+        var archivePath = ResolveArchiveInputPath(Path.GetFullPath(request.InputPath));
         if (!File.Exists(archivePath))
         {
             throw new FileNotFoundException("The archive no longer exists.", archivePath);
@@ -240,6 +567,28 @@ public sealed class ArchiveEngine
             ? new HashSet<string>(request.SelectedEntries, StringComparer.Ordinal)
             : null;
         var preferReader = PreferReader(archivePath);
+
+        if (IsSevenZipCandidate(archivePath))
+        {
+            try
+            {
+                if (SevenZipArchive.TryOpen(archivePath, request.Password, cancellationToken, out var sevenZip))
+                {
+                    using (sevenZip)
+                    {
+                        return ExecuteSevenZipRead(
+                            sevenZip!, archivePath, outputRoot, selection, request, bufferSize, plan, onProgress, pause, cancellationToken, testOnly);
+                    }
+                }
+            }
+            catch (SevenZipUnsupportedFeatureException)
+            {
+                // Fall back to SharpCompress for coders the in-house reader does not implement.
+            }
+
+            archivePath = VolumeStore.FindSfxPayloadFirstVolume(archivePath) ?? archivePath;
+            preferReader = PreferReader(archivePath);
+        }
 
         // Pass 1: read the entry table so progress can be meaningful and cancellation can happen early.
         long totalBytes = 0;
@@ -380,7 +729,7 @@ public sealed class ArchiveEngine
 
         stopwatch.Stop();
         progress.Complete(entriesDone, bytesWritten);
-        var archiveSize = new FileInfo(archivePath).Length;
+        var archiveSize = GetArchiveSize(archivePath);
         return new WorkerEvent
         {
             Type = "result",
@@ -396,6 +745,74 @@ public sealed class ArchiveEngine
             Message = testOnly
                 ? $"Tested {entriesDone} {(entriesDone == 1 ? "entry" : "entries")} successfully"
                 : $"Extracted {entriesDone} {(entriesDone == 1 ? "entry" : "entries")}" + (skipped > 0 ? $" · {skipped} skipped" : string.Empty)
+        };
+    }
+
+    private static WorkerEvent ExecuteSevenZipRead(
+        SevenZipArchive archive,
+        string archivePath,
+        string? outputRoot,
+        HashSet<string>? selection,
+        WorkerRequest request,
+        int bufferSize,
+        PowerPlan plan,
+        Action<WorkerEvent>? onProgress,
+        PauseController pause,
+        CancellationToken cancellationToken,
+        bool testOnly)
+    {
+        long totalBytes = 0;
+        var totalEntries = 0;
+        foreach (var file in archive.Files)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (file.IsDirectory || !IsSelected(file.Name, selection))
+            {
+                continue;
+            }
+
+            totalEntries++;
+            totalBytes += Math.Max(0, file.Size);
+        }
+
+        var stopwatch = Stopwatch.StartNew();
+        var progress = new ProgressTracker(onProgress, testOnly ? "Testing" : "Extracting", plan, totalEntries, totalBytes, stopwatch);
+        var result = SevenZipExtractor.Extract(archive, new SevenZipExtractOptions
+        {
+            OutputRoot = outputRoot,
+            Selection = selection,
+            Overwrite = request.Overwrite,
+            PreserveFileTime = request.PreserveFileTime,
+            BufferSize = bufferSize,
+            Checkpoint = () =>
+            {
+                pause.WaitIfPaused(cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+            },
+            EntryStarting = key => progress.SetFile(key, force: true),
+            Progress = (key, bytesDone, entriesDone, bytesWritten, force) =>
+                progress.Report(key, bytesDone, entriesDone, bytesWritten, force)
+        });
+
+        stopwatch.Stop();
+        progress.Complete(result.EntriesDone, result.BytesWritten);
+        var archiveSize = archive.ArchiveSize;
+        return new WorkerEvent
+        {
+            Type = "result",
+            Success = true,
+            OutputPath = outputRoot ?? archivePath,
+            Entries = result.EntriesDone,
+            Skipped = result.Skipped,
+            InputBytes = archiveSize,
+            OutputBytes = result.BytesWritten,
+            Ratio = result.BytesWritten > 0 ? (double)archiveSize / result.BytesWritten : 0,
+            ElapsedMs = stopwatch.ElapsedMilliseconds,
+            PowerSummary = plan.Summary,
+            Message = testOnly
+                ? $"Tested {result.EntriesDone} {(result.EntriesDone == 1 ? "entry" : "entries")} successfully"
+                : $"Extracted {result.EntriesDone} {(result.EntriesDone == 1 ? "entry" : "entries")}" +
+                  (result.Skipped > 0 ? $" · {result.Skipped} skipped" : string.Empty)
         };
     }
 
@@ -458,8 +875,9 @@ public sealed class ArchiveEngine
             if (File.Exists(source))
             {
                 var rootName = UniqueRootName(Path.GetFileName(source), usedRootNames);
-                result.Add(new CreateEntry(rootName, source, IsDirectory: false));
-                totalBytes += new FileInfo(source).Length;
+                var rootInfo = new FileInfo(source);
+                result.Add(new CreateEntry(rootName, source, IsDirectory: false, SafeLastWriteTimeUtc(rootInfo)));
+                totalBytes += rootInfo.Length;
                 fileCount++;
                 continue;
             }
@@ -470,14 +888,22 @@ public sealed class ArchiveEngine
             }
 
             var rootNameForDirectory = UniqueRootName(new DirectoryInfo(source).Name, usedRootNames);
-            result.Add(new CreateEntry(rootNameForDirectory + "/", null, IsDirectory: true));
+            result.Add(new CreateEntry(
+                rootNameForDirectory + "/",
+                null,
+                IsDirectory: true,
+                SafeLastWriteTimeUtc(new DirectoryInfo(source))));
 
             var directories = Directory.EnumerateDirectories(source, "*", enumerationOptions)
                 .OrderBy(d => d, StringComparer.OrdinalIgnoreCase);
             foreach (var directory in directories)
             {
                 var relative = Path.GetRelativePath(source, directory).Replace('\\', '/');
-                result.Add(new CreateEntry($"{rootNameForDirectory}/{relative}/", null, IsDirectory: true));
+                result.Add(new CreateEntry(
+                    $"{rootNameForDirectory}/{relative}/",
+                    null,
+                    IsDirectory: true,
+                    SafeLastWriteTimeUtc(new DirectoryInfo(directory))));
             }
 
             var files = Directory.EnumerateFiles(source, "*", enumerationOptions)
@@ -485,13 +911,30 @@ public sealed class ArchiveEngine
             foreach (var file in files)
             {
                 var relative = Path.GetRelativePath(source, file).Replace('\\', '/');
-                result.Add(new CreateEntry($"{rootNameForDirectory}/{relative}", file, IsDirectory: false));
-                totalBytes += new FileInfo(file).Length;
+                var fileInfo = new FileInfo(file);
+                result.Add(new CreateEntry(
+                    $"{rootNameForDirectory}/{relative}",
+                    file,
+                    IsDirectory: false,
+                    SafeLastWriteTimeUtc(fileInfo)));
+                totalBytes += fileInfo.Length;
                 fileCount++;
             }
         }
 
         return result;
+    }
+
+    private static DateTime SafeLastWriteTimeUtc(FileSystemInfo info)
+    {
+        try
+        {
+            return info.LastWriteTimeUtc;
+        }
+        catch
+        {
+            return DateTime.UtcNow;
+        }
     }
 
     private static string UniqueRootName(string name, HashSet<string> used)
@@ -560,6 +1003,21 @@ public sealed class ArchiveEngine
 
     private static ReaderSession OpenSession(string path, ReaderOptions options, bool preferReader)
     {
+        IReadOnlyList<string> volumes;
+        try
+        {
+            volumes = VolumeStore.ResolveVolumePaths(path);
+        }
+        catch
+        {
+            volumes = [path];
+        }
+
+        if (volumes.Count > 1)
+        {
+            return OpenCombinedVolumeSession(path, options, preferReader);
+        }
+
         Exception? archiveError = null;
         if (!preferReader)
         {
@@ -585,6 +1043,73 @@ public sealed class ArchiveEngine
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            throw archiveError ?? ex;
+        }
+    }
+
+    private static ReaderSession OpenCombinedVolumeSession(string firstVolume, ReaderOptions options, bool preferReader)
+    {
+        var streamOptions = ReaderOptions.ForExternalStream with
+        {
+            LookForHeader = options.LookForHeader,
+            Password = options.Password,
+            BufferSize = options.BufferSize,
+            DisableCheckIncomplete = options.DisableCheckIncomplete,
+            LeaveStreamOpen = true
+        };
+
+        Exception? archiveError = null;
+        if (!preferReader)
+        {
+            VolumeStore? store = null;
+            Stream? stream = null;
+            IArchive? archive = null;
+            IReader? reader = null;
+            try
+            {
+                store = VolumeStore.Open(firstVolume);
+                stream = store.AsStream();
+                archive = ArchiveFactory.OpenArchive(stream, streamOptions);
+                reader = archive.ExtractAllEntries();
+                var session = new ReaderSession(reader, archive, new CombinedStreamDisposable(stream, store));
+                store = null;
+                stream = null;
+                archive = null;
+                reader = null;
+                return session;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                reader?.Dispose();
+                archive?.Dispose();
+                stream?.Dispose();
+                store?.Dispose();
+                archiveError = ex;
+            }
+        }
+
+        VolumeStore? fallbackStore = null;
+        Stream? fallbackStream = null;
+        IReader? fallbackReader = null;
+        try
+        {
+            fallbackStore = VolumeStore.Open(firstVolume);
+            fallbackStream = fallbackStore.AsStream();
+            fallbackReader = ReaderFactory.OpenReader(fallbackStream, streamOptions);
+            var session = new ReaderSession(
+                fallbackReader,
+                null,
+                new CombinedStreamDisposable(fallbackStream, fallbackStore));
+            fallbackStore = null;
+            fallbackStream = null;
+            fallbackReader = null;
+            return session;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            fallbackReader?.Dispose();
+            fallbackStream?.Dispose();
+            fallbackStore?.Dispose();
             throw archiveError ?? ex;
         }
     }
@@ -636,17 +1161,61 @@ public sealed class ArchiveEngine
         }
     }
 
-    private sealed record CreateEntry(string EntryName, string? SourcePath, bool IsDirectory);
+    private static string ResolveArchiveInputPath(string fullPath)
+    {
+        try
+        {
+            return VolumeStore.ResolveFirstVolume(fullPath);
+        }
+        catch (FileNotFoundException) when (File.Exists(fullPath))
+        {
+            return fullPath;
+        }
+    }
+
+    private static bool IsSevenZipCandidate(string path)
+    {
+        var name = Path.GetFileName(path);
+        return SevenZipCandidateName.IsMatch(name);
+    }
+
+    private static long GetArchiveSize(string path)
+    {
+        try
+        {
+            var paths = VolumeStore.ResolveVolumePaths(path);
+            if (paths.Count > 1)
+            {
+                long total = 0;
+                foreach (var volume in paths)
+                {
+                    total = checked(total + new FileInfo(volume).Length);
+                }
+                return total;
+            }
+        }
+        catch
+        {
+            // Fall through to the single-file size.
+        }
+
+        return new FileInfo(path).Length;
+    }
+
+    private sealed record CreateEntry(string EntryName, string? SourcePath, bool IsDirectory, DateTime LastWriteTimeUtc);
 
     private sealed class ReaderSession : IDisposable
     {
+        private readonly IDisposable? _extra;
+
         public IReader Reader { get; }
         public IArchive? Archive { get; }
 
-        public ReaderSession(IReader reader, IArchive? archive)
+        public ReaderSession(IReader reader, IArchive? archive, IDisposable? extra = null)
         {
             Reader = reader;
             Archive = archive;
+            _extra = extra;
         }
 
         public void Dispose()
@@ -657,7 +1226,38 @@ public sealed class ArchiveEngine
             }
             finally
             {
-                Archive?.Dispose();
+                try
+                {
+                    Archive?.Dispose();
+                }
+                finally
+                {
+                    _extra?.Dispose();
+                }
+            }
+        }
+    }
+
+    private sealed class CombinedStreamDisposable : IDisposable
+    {
+        private readonly Stream _stream;
+        private readonly IDisposable _store;
+
+        public CombinedStreamDisposable(Stream stream, IDisposable store)
+        {
+            _stream = stream;
+            _store = store;
+        }
+
+        public void Dispose()
+        {
+            try
+            {
+                _stream.Dispose();
+            }
+            finally
+            {
+                _store.Dispose();
             }
         }
     }

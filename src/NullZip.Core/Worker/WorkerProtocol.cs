@@ -30,6 +30,11 @@ public sealed class WorkerRequest
     public string FormatId { get; set; } = "7z";
     public int CompressionLevel { get; set; } = 5;
     public string? Password { get; set; }
+    public bool EncryptHeaders { get; set; }
+    public bool Solid { get; set; } = true;
+    public long VolumeSizeBytes { get; set; }
+    public bool CreateSfx { get; set; }
+    public string? SfxStubPath { get; set; }
     public string PowerMode { get; set; } = "Balanced";
     public bool Overwrite { get; set; } = true;
     public bool PreserveFileTime { get; set; } = true;

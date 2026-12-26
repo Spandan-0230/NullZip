@@ -129,7 +129,7 @@
               </Grid>
               <StackPanel Orientation="Horizontal" Margin="2,10,0,0">
                 <Path Data="{StaticResource IconShield}" Stroke="#6F6F6F" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="13" Height="13" Stretch="Uniform" VerticalAlignment="Center"/>
-                <TextBlock Text="Built as a temporary file and moved into place only when it finishes. A failed job leaves nothing behind." Style="{StaticResource NzHint}" Margin="8,0,0,0" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding OutputHint}" Style="{StaticResource NzHint}" Margin="8,0,0,0" TextWrapping="Wrap"/>
               </StackPanel>
             </StackPanel>
           </Border>
@@ -152,6 +152,36 @@
                   <TextBlock Text="{Binding FormatTagline}" FontSize="10" Foreground="#B0B0B0"/>
                 </Border>
               </Grid>
+            </StackPanel>
+          </Border>
+
+          <!-- 7z options -->
+          <Border Background="#0A0A0A" BorderBrush="#1C1C1C" BorderThickness="1" CornerRadius="16" Padding="18,16" Margin="0,14,0,0"
+                  Visibility="{Binding Is7zSelected, Converter={StaticResource BoolToVis}}">
+            <StackPanel>
+              <TextBlock Text="7z options" FontSize="15" FontWeight="SemiBold" Margin="2,0,0,10"/>
+
+              <TextBlock Text="Password" FontSize="12" Foreground="#B0B0B0" Margin="2,0,0,6"/>
+              <PasswordBox x:Name="PasswordInput" Style="{StaticResource NzPasswordBox}" PasswordChanged="OnPasswordChanged"
+                           AutomationProperties.Name="Archive password"/>
+              <TextBlock Text="AES-256 encrypts file contents. Leave blank for no encryption." Style="{StaticResource NzHint}" Margin="2,6,2,0" TextWrapping="Wrap"/>
+
+              <CheckBox Style="{StaticResource NzCheckBox}" Content="Encrypt file names and headers" IsChecked="{Binding EncryptHeaders, Mode=TwoWay}"
+                        IsEnabled="{Binding CanUseHeaderEncryption}" Margin="2,12,2,0" AutomationProperties.Name="Encrypt file names and headers"/>
+              <Border Style="{StaticResource NzDivider}" Margin="2,14,2,12"/>
+
+              <CheckBox Style="{StaticResource NzSwitch}" Content="Solid block" IsChecked="{Binding Solid, Mode=TwoWay}"
+                        AutomationProperties.Name="Solid block"/>
+              <TextBlock Text="Streams similar files together for stronger compression. Turn off for faster random access and recovery." Style="{StaticResource NzHint}" Margin="2,5,0,0" TextWrapping="Wrap"/>
+
+              <TextBlock Text="Split into volumes" FontSize="12" Foreground="#B0B0B0" Margin="2,14,2,6"/>
+              <ComboBox Style="{StaticResource NzComboBox}" ItemsSource="{Binding VolumeOptions}" SelectedItem="{Binding SelectedVolumeOption, Mode=TwoWay}"
+                        DisplayMemberPath="Label" AutomationProperties.Name="Volume size"/>
+              <Border Style="{StaticResource NzDivider}" Margin="2,14,2,12"/>
+
+              <CheckBox Style="{StaticResource NzSwitch}" Content="Self-extracting .exe" IsChecked="{Binding CreateSfx, Mode=TwoWay}"
+                        AutomationProperties.Name="Self-extracting executable"/>
+              <TextBlock Text="Bundles the NullZip SFX stub so the archive extracts on Windows without NullZip installed." Style="{StaticResource NzHint}" Margin="2,5,0,0" TextWrapping="Wrap"/>
             </StackPanel>
           </Border>
 
@@ -191,6 +221,15 @@
                 <TextBlock FontSize="12" Foreground="#DADADA" HorizontalAlignment="Right">
                   <Run Text="{Binding CompressionLevel, Mode=OneWay}"/><Run Text=" / 9 · "/><Run Text="{Binding LevelName, Mode=OneWay}"/>
                 </TextBlock>
+              </Grid>
+              <Grid Margin="2,0,2,7" Visibility="{Binding Is7zSelected, Converter={StaticResource BoolToVis}}">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="Options" FontSize="12" Foreground="#7C7C7C"/>
+                <TextBlock Grid.Column="1" Text="{Binding OptionsSummary}" FontSize="12" Foreground="#DADADA" HorizontalAlignment="Right"
+                           TextWrapping="Wrap" TextAlignment="Right" Margin="12,0,0,0"/>
               </Grid>
               <Border Style="{StaticResource NzDivider}" Margin="2,8,2,12"/>
 

@@ -8,7 +8,7 @@ namespace NullZip.App.Services;
 public static class DialogHelpers
 {
     public const string ArchiveFilter =
-        "Archives|*.7z;*.zip;*.rar;*.tar;*.tar.gz;*.tgz;*.tar.bz2;*.tbz2;*.tbz;*.tar.xz;*.txz;*.tar.zst;*.tzst;*.tar.lz;*.gz;*.bz2;*.xz;*.zst;*.lz;*.cab;*.iso;*.jar;*.apk;*.nupkg;*.docx;*.xlsx;*.pptx;*.epub|All files|*.*";
+        "Archives|*.7z;*.7z.*;*.exe.*;*.zip;*.rar;*.tar;*.tar.gz;*.tgz;*.tar.bz2;*.tbz2;*.tbz;*.tar.xz;*.txz;*.tar.zst;*.tzst;*.tar.lz;*.gz;*.bz2;*.xz;*.zst;*.lz;*.cab;*.iso;*.jar;*.apk;*.nupkg;*.docx;*.xlsx;*.pptx;*.epub|Self-extracting archives|*.exe|All files|*.*";
 
     private static Window? Owner => Application.Current?.MainWindow is { IsLoaded: true } window ? window : null;
 
