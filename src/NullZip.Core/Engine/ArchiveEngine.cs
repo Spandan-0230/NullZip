@@ -1,6 +1,9 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
+using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using NullZip.Core.Engine.SevenZip;
 using NullZip.Core.Models;
@@ -10,12 +13,13 @@ using SharpCompress.Archives;
 using SharpCompress.Common;
 using SharpCompress.Common.Options;
 using SharpCompress.Compressors.ZStandard;
+using SharpCompress.Factories;
 using SharpCompress.Readers;
 using SharpCompress.Writers;
-using SharpCompress.Writers.GZip;
 using SharpCompress.Writers.SevenZip;
 using SharpCompress.Writers.Tar;
 using SharpCompress.Writers.Zip;
+using SharpCompressGZipStream = SharpCompress.Compressors.Deflate.GZipStream;
 
 namespace NullZip.Core.Engine;
 
@@ -97,6 +101,7 @@ public sealed class ArchiveEngine
             entries.Add(ToInfo(entry, entryKey));
         }
 
+        EnsureEntriesRead(session, entries.Count);
         isEncrypted |= entries.Any(e => e.IsEncrypted);
         var formatId = DetermineFormatId(fullPath, session.Reader.Type);
         return new ArchiveInspection
@@ -726,11 +731,13 @@ public sealed class ArchiveEngine
         // Pass 1: read the entry table so progress can be meaningful and cancellation can happen early.
         long totalBytes = 0;
         var totalEntries = 0;
+        var entriesSeen = 0;
         using (var scan = OpenSession(archivePath, options, preferReader))
         {
             while (scan.Reader.MoveToNextEntry())
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                entriesSeen++;
                 var entry = scan.Reader.Entry;
                 var entryKey = ResolveEntryKey(scan.Reader, entry, archivePath);
                 if (entry.IsDirectory || !IsSelected(entryKey, selection))
@@ -741,6 +748,8 @@ public sealed class ArchiveEngine
                 totalEntries++;
                 totalBytes += Math.Max(0, entry.Size);
             }
+
+            EnsureEntriesRead(scan, entriesSeen);
         }
 
         var stopwatch = Stopwatch.StartNew();
@@ -1078,6 +1087,13 @@ public sealed class ArchiveEngine
 
     private static WriterPipeline OpenArchiveWriter(Stream destination, string formatId, int level, int bufferSize)
     {
+        if (formatId == "gz")
+        {
+            // SharpCompress's GZip writer emits no header or trailer for a zero-byte source.
+            // Write the RFC 1952 container directly so empty files still produce a valid stream.
+            return new WriterPipeline(new GZipStreamWriter(destination, level, bufferSize), null);
+        }
+
         if (formatId == "tar.zst")
         {
             var zstd = new CompressionStream(destination, CompressedStreams.MapZstdLevel(level), 0, leaveOpen: true);
@@ -1136,10 +1152,6 @@ public sealed class ArchiveEngine
             "tar.lz" => (ArchiveType.Tar, new TarWriterOptions(CompressionType.LZip, true)
             {
                 CompressionLevel = level,
-                BufferSize = bufferSize
-            }),
-            "gz" => (ArchiveType.GZip, new GZipWriterOptions(level)
-            {
                 BufferSize = bufferSize
             }),
             _ => throw new ArgumentException($"Unsupported archive format: {formatId}")
@@ -1309,7 +1321,13 @@ public sealed class ArchiveEngine
             return OpenCombinedVolumeSession(path, options, preferReader);
         }
 
+        if (IsGZipTarFile(path))
+        {
+            return OpenGZipTarSession(path, options);
+        }
+
         Exception? archiveError = null;
+        bool? indexHasEntries = null;
         if (!preferReader)
         {
             IArchive? archive = null;
@@ -1322,6 +1340,10 @@ public sealed class ArchiveEngine
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                if (archive is not null)
+                {
+                    indexHasEntries = TryIndexHasEntries(archive);
+                }
                 reader?.Dispose();
                 archive?.Dispose();
                 archiveError = ex;
@@ -1330,11 +1352,192 @@ public sealed class ArchiveEngine
 
         try
         {
-            return new ReaderSession(ReaderFactory.OpenReader(path, options), null);
+            return new ReaderSession(ReaderFactory.OpenReader(path, options), null, null, archiveError, indexHasEntries);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             throw archiveError ?? ex;
+        }
+    }
+
+    private static bool? TryIndexHasEntries(IArchive archive)
+    {
+        try
+        {
+            foreach (var _ in archive.Entries)
+            {
+                return true;
+            }
+            return false;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool IsGZipTarFile(string path)
+    {
+        var name = Path.GetFileName(path);
+        return name.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase) ||
+               name.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Decompresses a GZip-wrapped TAR explicitly so the GZip trailer (CRC and size) is validated
+    /// when the stream is disposed. SharpCompress's composite TAR reader otherwise stops silently
+    /// at a truncated deflate stream.
+    /// </summary>
+    private static ReaderSession OpenGZipTarSession(string path, ReaderOptions options)
+    {
+        var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, options.BufferSize, FileOptions.SequentialScan);
+        try
+        {
+            var gzip = new GZipValidatingStream(new SharpCompressGZipStream(file, SharpCompress.Compressors.CompressionMode.Decompress));
+            try
+            {
+                var streamOptions = ReaderOptions.ForExternalStream with
+                {
+                    LookForHeader = options.LookForHeader,
+                    Password = options.Password,
+                    BufferSize = options.BufferSize,
+                    DisableCheckIncomplete = options.DisableCheckIncomplete,
+                    LeaveStreamOpen = true
+                };
+                var reader = new TarFactory().OpenReader(gzip, streamOptions);
+                return new ReaderSession(reader, null, new CombinedStreamDisposable(gzip, file));
+            }
+            catch
+            {
+                try
+                {
+                    gzip.Dispose();
+                }
+                catch
+                {
+                    // Preserve the original open failure.
+                }
+                throw;
+            }
+        }
+        catch
+        {
+            file.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Drains the remaining decompressed bytes before disposing so GZip trailer validation sees
+    /// the complete stream even when the TAR reader stops at the end-of-archive marker.
+    /// </summary>
+    private sealed class GZipValidatingStream : Stream
+    {
+        private readonly SharpCompressGZipStream _inner;
+        private bool _disposed;
+
+        public GZipValidatingStream(SharpCompressGZipStream inner)
+        {
+            _inner = inner;
+        }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => _inner.Read(buffer, offset, count);
+
+        public override void Flush()
+        {
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            try
+            {
+                if (disposing && !_disposed)
+                {
+                    _disposed = true;
+                    try
+                    {
+                        var buffer = new byte[64 * 1024];
+                        while (_inner.Read(buffer, 0, buffer.Length) > 0)
+                        {
+                        }
+                    }
+                    finally
+                    {
+                        _inner.Dispose();
+                    }
+                }
+            }
+            finally
+            {
+                base.Dispose(disposing);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Guards against damaged archives that open without error but yield no entries from the
+    /// streaming reader even though the archive index still contains entries.
+    /// </summary>
+    private static void EnsureEntriesRead(ReaderSession session, int entriesSeen)
+    {
+        if (entriesSeen > 0)
+        {
+            return;
+        }
+
+        if (session.IndexHasEntries == true)
+        {
+            throw new InvalidDataException(
+                "The archive's contents could not be read. The file may be damaged or incomplete.",
+                session.FallbackError);
+        }
+
+        if (session.IndexHasEntries == false)
+        {
+            return;
+        }
+
+        if (session.Archive is not null)
+        {
+            try
+            {
+                if (TryIndexHasEntries(session.Archive) == true)
+                {
+                    throw new InvalidDataException("The archive's contents could not be read. The file may be damaged or incomplete.");
+                }
+            }
+            catch (InvalidDataException)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                throw new InvalidDataException(
+                    "The archive's contents could not be read. The file may be damaged or incomplete.",
+                    ex);
+            }
+            return;
+        }
+
+        if (session.FallbackError is not null)
+        {
+            throw new InvalidDataException(
+                "The archive's contents could not be read. The file may be damaged or incomplete.",
+                session.FallbackError);
         }
     }
 
@@ -1350,6 +1553,7 @@ public sealed class ArchiveEngine
         };
 
         Exception? archiveError = null;
+        bool? indexHasEntries = null;
         if (!preferReader)
         {
             VolumeStore? store = null;
@@ -1371,6 +1575,10 @@ public sealed class ArchiveEngine
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                if (archive is not null)
+                {
+                    indexHasEntries = TryIndexHasEntries(archive);
+                }
                 reader?.Dispose();
                 archive?.Dispose();
                 stream?.Dispose();
@@ -1390,7 +1598,9 @@ public sealed class ArchiveEngine
             var session = new ReaderSession(
                 fallbackReader,
                 null,
-                new CombinedStreamDisposable(fallbackStream, fallbackStore));
+                new CombinedStreamDisposable(fallbackStream, fallbackStore),
+                archiveError,
+                indexHasEntries);
             fallbackStore = null;
             fallbackStream = null;
             fallbackReader = null;
@@ -1535,18 +1745,138 @@ public sealed class ArchiveEngine
         }
     }
 
+    /// <summary>
+    /// Minimal single-entry GZip writer that always emits a valid header, deflate block and trailer,
+    /// including for zero-byte payloads, while preserving the original file name in the header.
+    /// </summary>
+    private sealed class GZipStreamWriter : IWriter
+    {
+        private readonly Stream _destination;
+        private readonly int _level;
+        private readonly int _bufferSize;
+        private DeflateStream? _deflate;
+        private Crc32? _crc;
+        private ulong _inputSize;
+        private bool _finished;
+
+        public GZipStreamWriter(Stream destination, int level, int bufferSize)
+        {
+            _destination = destination;
+            _level = level;
+            _bufferSize = Math.Clamp(bufferSize, 1024, 4096 * 1024);
+        }
+
+        public ArchiveType Type => ArchiveType.GZip;
+
+        public void Write(string filename, Stream source, DateTime? modificationTime)
+        {
+            if (_deflate is not null)
+            {
+                throw new ArgumentException("Can only write a single stream to a GZip file.");
+            }
+
+            WriteHeader(filename, modificationTime);
+            _crc = new Crc32();
+            _deflate = new DeflateStream(_destination, MapDeflateLevel(_level), leaveOpen: true);
+            var buffer = new byte[_bufferSize];
+            int read;
+            while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                _crc.Append(buffer.AsSpan(0, read));
+                _inputSize += (ulong)read;
+                _deflate.Write(buffer, 0, read);
+            }
+        }
+
+        public void WriteDirectory(string directoryName, DateTime? modificationTime) =>
+            throw new NotSupportedException("GZip archives do not support directory entries.");
+
+        public void Dispose()
+        {
+            if (_finished)
+            {
+                return;
+            }
+            _finished = true;
+            if (_deflate is null)
+            {
+                return;
+            }
+
+            _deflate.Dispose();
+            if (_inputSize == 0)
+            {
+                // DeflateStream emits nothing when no bytes were written; add a final empty block.
+                _destination.Write([0x03, 0x00]);
+            }
+            Span<byte> trailer = stackalloc byte[8];
+            BinaryPrimitives.WriteUInt32LittleEndian(trailer, _crc?.Value ?? 0);
+            BinaryPrimitives.WriteUInt32LittleEndian(trailer[4..], (uint)(_inputSize & 0xFFFFFFFF));
+            _destination.Write(trailer);
+        }
+
+        private void WriteHeader(string filename, DateTime? modificationTime)
+        {
+            var name = Path.GetFileName(filename ?? string.Empty);
+            if (name.Contains('\0'))
+            {
+                name = name.Replace("\0", string.Empty);
+            }
+            byte[] nameBytes = name.Length == 0 ? [] : Encoding.UTF8.GetBytes(name);
+            var seconds = 0u;
+            if (modificationTime is { } time)
+            {
+                var utc = time.Kind == DateTimeKind.Utc ? time : time.ToUniversalTime();
+                var delta = utc - DateTime.UnixEpoch;
+                if (delta > TimeSpan.Zero)
+                {
+                    seconds = (uint)Math.Min(uint.MaxValue, (long)delta.TotalSeconds);
+                }
+            }
+
+            Span<byte> header = stackalloc byte[10];
+            header[0] = 0x1F;
+            header[1] = 0x8B;
+            header[2] = 0x08;
+            header[3] = nameBytes.Length > 0 ? (byte)0x08 : (byte)0x00;
+            BinaryPrimitives.WriteUInt32LittleEndian(header[4..], seconds);
+            header[8] = _level >= 8 ? (byte)0x02 : _level <= 2 ? (byte)0x04 : (byte)0x00;
+            header[9] = 0xFF;
+            _destination.Write(header);
+            if (nameBytes.Length > 0)
+            {
+                _destination.Write(nameBytes, 0, nameBytes.Length);
+                _destination.WriteByte(0);
+            }
+        }
+
+        private static CompressionLevel MapDeflateLevel(int level) =>
+            level <= 2 ? CompressionLevel.Fastest :
+            level >= 8 ? CompressionLevel.SmallestSize :
+            CompressionLevel.Optimal;
+    }
+
     private sealed class ReaderSession : IDisposable
     {
         private readonly IDisposable? _extra;
 
         public IReader Reader { get; }
         public IArchive? Archive { get; }
+        public Exception? FallbackError { get; }
+        public bool? IndexHasEntries { get; }
 
-        public ReaderSession(IReader reader, IArchive? archive, IDisposable? extra = null)
+        public ReaderSession(
+            IReader reader,
+            IArchive? archive,
+            IDisposable? extra = null,
+            Exception? fallbackError = null,
+            bool? indexHasEntries = null)
         {
             Reader = reader;
             Archive = archive;
             _extra = extra;
+            FallbackError = fallbackError;
+            IndexHasEntries = indexHasEntries;
         }
 
         public void Dispose()
@@ -1727,7 +2057,18 @@ public static class ArchiveErrorFormatter
             return message;
         }
 
-        if (lower.Contains("cannot determine") || lower.Contains("unsupported") || lower.Contains("invalid format") || lower.Contains("corrupt") || lower.Contains("incomplete"))
+        var typeName = ex.GetType().Name;
+        if (typeName is "InvalidFormatException" or "ArchiveOperationException" or "IncompleteArchiveException"
+            or "ZlibException" or "LZMAException" or "BZip2Exception" or "XZStreamException" or "LZipException")
+        {
+            return "This archive is damaged, incomplete, or uses an unsupported feature.";
+        }
+
+        if (lower.Contains("cannot determine") || lower.Contains("unsupported") || lower.Contains("invalid format") ||
+            lower.Contains("corrupt") || lower.Contains("incomplete") || lower.Contains("premature end") ||
+            lower.Contains("end of stream") || lower.Contains("end-of-file") || lower.Contains("end of file") ||
+            lower.Contains("truncated") || lower.Contains("gzip") || lower.Contains("inflate") ||
+            lower.Contains("deflate") || lower.Contains("trailer") || lower.Contains("not a tar file"))
         {
             return "This archive is damaged, incomplete, or uses an unsupported feature.";
         }

@@ -100,6 +100,26 @@ public sealed class BenchmarkTests
     }
 
     [Fact]
+    public async Task EngineProgress_AdvancesSmoothly_WithinEachCase()
+    {
+        var progress = new CollectingProgress<BenchmarkProgress>();
+        var results = await BenchmarkRunner.RunAsync([new BenchmarkRequest("zip", 5)], 1024 * 1024, progress);
+
+        Assert.True(Assert.Single(results).Verified);
+        var items = progress.Items.Where(p => p.CaseIndex == 0).ToList();
+        for (var i = 1; i < items.Count; i++)
+        {
+            Assert.True(items[i].OverallPercent >= items[i - 1].OverallPercent,
+                $"Progress went backwards: {items[i - 1].OverallPercent} -> {items[i].OverallPercent}");
+        }
+
+        Assert.Contains(items, p => p.Phase == "Encoding" && p.OverallPercent > 5 && p.OverallPercent < 50);
+        Assert.Contains(items, p => p.Phase == "Decoding" && p.OverallPercent > 55 && p.OverallPercent < 95);
+        Assert.Equal("Done", items[^1].Phase);
+        Assert.Equal(100, items[^1].OverallPercent, 6);
+    }
+
+    [Fact]
     public async Task EmptyRequest_UnsupportedFormat_AndReadOnlyFormat_AreRejected()
     {
         var empty = await Assert.ThrowsAsync<ArgumentException>(() => BenchmarkRunner.RunAsync([], SmallSize));

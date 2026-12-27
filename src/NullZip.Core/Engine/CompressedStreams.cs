@@ -92,6 +92,11 @@ public static class CompressedStreams
         {
             return CompressedStreamKind.Zstd;
         }
+        if (header.Length >= 4 && (header[0] & 0xF0) == 0x50 && header[1] == 0x2A && header[2] == 0x4D && header[3] == 0x18)
+        {
+            // Zstandard skippable frame (magic 0x184D2A50..0x184D2A5F, little endian).
+            return CompressedStreamKind.Zstd;
+        }
         if (header.Length >= 4 && header[0] == 0x4C && header[1] == 0x5A && header[2] == 0x49 && header[3] == 0x50)
         {
             return CompressedStreamKind.LZip;
@@ -116,14 +121,16 @@ public static class CompressedStreams
             Span<byte> header = stackalloc byte[8];
             var read = file.Read(header);
             file.Position = 0;
-            var kind = KindFromMagic(header[..read]) ?? KindFromExtension(path)
-                       ?? throw new InvalidDataException("The file is not a recognized single-file compressed stream.");
+            // Require a known stream signature so empty or mislabeled files fail instead of
+            // decoding as an empty payload.
+            var kind = KindFromMagic(header[..read])
+                       ?? throw new InvalidDataException("The file is empty, damaged, or not a recognized compressed stream.");
 
             Stream decoder = kind switch
             {
                 CompressedStreamKind.BZip2 => BZip2Stream.Create(file, CompressionMode.Decompress, false, false, false),
                 CompressedStreamKind.Xz => new XZStream(file),
-                CompressedStreamKind.Zstd => new DecompressionStream(file, 0, false, false),
+                CompressedStreamKind.Zstd => new DecompressionStream(file, 0, checkEndOfStream: true, leaveOpen: false),
                 CompressedStreamKind.LZip => LZipStream.Create(file, CompressionMode.Decompress, false),
                 _ => throw new NotSupportedException($"Unsupported compressed stream: {kind}")
             };

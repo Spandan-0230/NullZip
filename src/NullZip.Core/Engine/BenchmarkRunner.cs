@@ -122,6 +122,12 @@ public static class BenchmarkRunner
                 var extractDirectory = Path.Combine(root, $"extract-{index:D2}");
                 using var pause = new PauseController();
 
+                void ReportEngineProgress(string phase, double start, double span, WorkerEvent update)
+                {
+                    var fraction = Math.Clamp(update.Percent / 100.0, 0, 1);
+                    Report(phase, start + span * fraction);
+                }
+
                 var encodeWatch = Stopwatch.StartNew();
                 var createResult = engine.Execute(
                     new WorkerRequest
@@ -134,7 +140,7 @@ public static class BenchmarkRunner
                         PowerMode = nameof(PowerMode.Balanced),
                         BufferSizeKb = 256
                     },
-                    null,
+                    update => ReportEngineProgress("Encoding", 0.05, 0.45, update),
                     pause,
                     cancellationToken);
                 encodeWatch.Stop();
@@ -159,7 +165,7 @@ public static class BenchmarkRunner
                         PowerMode = nameof(PowerMode.Balanced),
                         BufferSizeKb = 256
                     },
-                    null,
+                    update => ReportEngineProgress("Decoding", 0.55, 0.40, update),
                     pause,
                     cancellationToken);
                 decodeWatch.Stop();

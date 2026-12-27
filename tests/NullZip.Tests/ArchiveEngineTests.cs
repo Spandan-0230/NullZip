@@ -290,6 +290,156 @@ public sealed class ArchiveEngineTests : IDisposable
     }
 
     [Fact]
+    public void Create_Empty_GZip_Is_Valid_And_RoundTrips()
+    {
+        var source = Path.Combine(_root, "empty.bin");
+        File.WriteAllBytes(source, []);
+        var archivePath = Path.Combine(_root, "empty.bin.gz");
+
+        var create = Run(new WorkerRequest
+        {
+            Operation = WorkerOperation.Create,
+            Sources = [source],
+            OutputPath = archivePath,
+            FormatId = "gz",
+            CompressionLevel = 5
+        });
+        Assert.True(create.Success);
+        Assert.True(File.Exists(archivePath));
+
+        var bytes = File.ReadAllBytes(archivePath);
+        Assert.True(bytes.Length > 20);
+        Assert.Equal(0x1F, bytes[0]);
+        Assert.Equal(0x8B, bytes[1]);
+        Assert.Equal(8, bytes[2]);
+        Assert.NotEqual(0, bytes[3] & 0x08);
+
+        // System.IO.Compression validates the GZip header, deflate block, CRC and size.
+        using (var file = File.OpenRead(archivePath))
+        using (var gzip = new GZipStream(file, CompressionMode.Decompress))
+        {
+            using var decompressed = new MemoryStream();
+            gzip.CopyTo(decompressed);
+            Assert.Equal(0, decompressed.Length);
+        }
+
+        var inspection = _engine.Inspect(archivePath);
+        Assert.Equal("gz", inspection.FormatId);
+        var entry = Assert.Single(inspection.Entries);
+        Assert.Equal("empty.bin", entry.Key);
+        Assert.Equal(0, entry.Size);
+        Assert.Equal(0, inspection.TotalUncompressedSize);
+
+        var output = Path.Combine(_root, "empty-gz-out");
+        var extract = Run(new WorkerRequest
+        {
+            Operation = WorkerOperation.Extract,
+            InputPath = archivePath,
+            OutputPath = output,
+            Overwrite = true
+        });
+        Assert.True(extract.Success);
+        Assert.Equal(1, extract.Entries);
+        var extracted = Path.Combine(output, "empty.bin");
+        Assert.True(File.Exists(extracted));
+        Assert.Equal(0, new FileInfo(extracted).Length);
+
+        var test = Run(new WorkerRequest { Operation = WorkerOperation.Test, InputPath = archivePath });
+        Assert.True(test.Success);
+        Assert.Equal(1, test.Entries);
+    }
+
+    [Fact]
+    public void Truncated_SingleStream_And_TarGz_Are_Rejected()
+    {
+        var source = CreateSampleTree();
+        var zstPath = Path.Combine(_root, "truncated.zst");
+        Run(new WorkerRequest
+        {
+            Operation = WorkerOperation.Create,
+            Sources = [Path.Combine(source, "nested", "binary.bin")],
+            OutputPath = zstPath,
+            FormatId = "zst",
+            CompressionLevel = 5
+        });
+        TruncateInHalf(zstPath);
+
+        var zstInspect = Record.Exception(() => _engine.Inspect(zstPath));
+        Assert.NotNull(zstInspect);
+        Assert.Contains("damaged", ArchiveErrorFormatter.Describe(zstInspect!));
+        var zstTest = Record.Exception(() => Run(new WorkerRequest { Operation = WorkerOperation.Test, InputPath = zstPath }));
+        Assert.NotNull(zstTest);
+        Assert.Contains("damaged", ArchiveErrorFormatter.Describe(zstTest!));
+
+        var tarGzPath = Path.Combine(_root, "truncated.tar.gz");
+        Run(new WorkerRequest
+        {
+            Operation = WorkerOperation.Create,
+            Sources = [source],
+            OutputPath = tarGzPath,
+            FormatId = "tar.gz",
+            CompressionLevel = 5
+        });
+        TruncateInHalf(tarGzPath);
+
+        var tarInspect = Record.Exception(() => _engine.Inspect(tarGzPath));
+        Assert.NotNull(tarInspect);
+        Assert.Contains("damaged", ArchiveErrorFormatter.Describe(tarInspect!));
+        var tarTest = Record.Exception(() => Run(new WorkerRequest { Operation = WorkerOperation.Test, InputPath = tarGzPath }));
+        Assert.NotNull(tarTest);
+        Assert.Contains("damaged", ArchiveErrorFormatter.Describe(tarTest!));
+    }
+
+    [Fact]
+    public void ZeroByte_Zstd_Is_Rejected()
+    {
+        var archivePath = Path.Combine(_root, "empty.zst");
+        File.WriteAllBytes(archivePath, []);
+
+        var inspect = Assert.Throws<InvalidDataException>(() => _engine.Inspect(archivePath));
+        Assert.Contains("empty", inspect.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Throws<InvalidDataException>(() => Run(new WorkerRequest { Operation = WorkerOperation.Test, InputPath = archivePath }));
+    }
+
+    [Fact]
+    public void Corrupted_Zip_LocalHeader_Is_Rejected_While_EmptyZip_Is_Valid()
+    {
+        var source = CreateSampleTree();
+        var zipPath = Path.Combine(_root, "header.zip");
+        Run(new WorkerRequest
+        {
+            Operation = WorkerOperation.Create,
+            Sources = [source],
+            OutputPath = zipPath,
+            FormatId = "zip"
+        });
+
+        var corruptedPath = Path.Combine(_root, "bad-header.zip");
+        var bytes = File.ReadAllBytes(zipPath);
+        for (var i = 0; i < Math.Min(24, bytes.Length); i++)
+        {
+            bytes[i] ^= 0xA5;
+        }
+        File.WriteAllBytes(corruptedPath, bytes);
+
+        var inspect = Assert.Throws<InvalidDataException>(() => _engine.Inspect(corruptedPath));
+        Assert.Contains("damaged", ArchiveErrorFormatter.Describe(inspect));
+        Assert.Throws<InvalidDataException>(() => Run(new WorkerRequest { Operation = WorkerOperation.Test, InputPath = corruptedPath }));
+
+        var emptyZipPath = Path.Combine(_root, "empty.zip");
+        using (var file = File.Create(emptyZipPath))
+        using (new ZipArchive(file, ZipArchiveMode.Create))
+        {
+        }
+
+        var emptyInspection = _engine.Inspect(emptyZipPath);
+        Assert.Empty(emptyInspection.Entries);
+        var emptyTest = Run(new WorkerRequest { Operation = WorkerOperation.Test, InputPath = emptyZipPath });
+        Assert.True(emptyTest.Success);
+        Assert.Equal(0, emptyTest.Entries);
+    }
+
+    [Fact]
     public void Test_Operation_Reads_All_Entries()
     {
         var source = CreateSampleTree();
@@ -500,6 +650,13 @@ public sealed class ArchiveEngineTests : IDisposable
     {
         using var pause = new PauseController();
         return _engine.Execute(request, null, pause, CancellationToken.None);
+    }
+
+    private static void TruncateInHalf(string path)
+    {
+        var bytes = File.ReadAllBytes(path);
+        Assert.True(bytes.Length > 16);
+        File.WriteAllBytes(path, bytes[..(bytes.Length / 2)]);
     }
 
     private string CreateSampleTree(int binarySize = 150_000)
