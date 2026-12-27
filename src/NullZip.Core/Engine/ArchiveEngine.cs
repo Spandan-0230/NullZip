@@ -9,6 +9,7 @@ using NullZip.Core.Worker;
 using SharpCompress.Archives;
 using SharpCompress.Common;
 using SharpCompress.Common.Options;
+using SharpCompress.Compressors.ZStandard;
 using SharpCompress.Readers;
 using SharpCompress.Writers;
 using SharpCompress.Writers.GZip;
@@ -54,6 +55,11 @@ public sealed class ArchiveEngine
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+        if (CompressedStreams.IsSingleStreamFileName(fullPath))
+        {
+            return InspectSingleStream(fullPath, cancellationToken);
+        }
+
         if (IsSevenZipCandidate(fullPath))
         {
             try
@@ -87,7 +93,8 @@ public sealed class ArchiveEngine
             var entry = session.Reader.Entry;
             isEncrypted |= entry.IsEncrypted;
             isSolid |= entry.IsSolid;
-            entries.Add(ToInfo(entry));
+            var entryKey = ResolveEntryKey(session.Reader, entry, fullPath);
+            entries.Add(ToInfo(entry, entryKey));
         }
 
         isEncrypted |= entries.Any(e => e.IsEncrypted);
@@ -151,6 +158,36 @@ public sealed class ArchiveEngine
         };
     }
 
+    private static ArchiveInspection InspectSingleStream(string path, CancellationToken cancellationToken)
+    {
+        var formatId = ArchiveFormatCatalog.IdFromFileName(path);
+        var entryName = CompressedStreams.EntryNameFor(path);
+        long length = 0;
+        using (var decoder = CompressedStreams.OpenDecompression(path))
+        {
+            var buffer = new byte[256 * 1024];
+            int read;
+            while ((read = decoder.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                length += read;
+            }
+        }
+
+        var info = new FileInfo(path);
+        return new ArchiveInspection
+        {
+            ArchivePath = path,
+            FormatId = formatId,
+            FormatName = ArchiveFormatCatalog.DisplayName(formatId),
+            ArchiveSize = info.Length,
+            IsSolid = false,
+            IsEncrypted = false,
+            TotalUncompressedSize = length,
+            Entries = [new ArchiveEntryInfo(entryName, false, length, info.Length, info.LastWriteTime, false, false)]
+        };
+    }
+
     public WorkerEvent Execute(WorkerRequest request, Action<WorkerEvent>? onProgress, PauseController pause, CancellationToken cancellationToken)
     {
         return request.Operation switch
@@ -206,9 +243,10 @@ public sealed class ArchiveEngine
             }
         }
 
-        if (format.Id == "gz" && (sources.Count != 1 || !File.Exists(sources[0])))
+        if (IsSingleFileFormat(format.Id) && (sources.Count != 1 || !File.Exists(sources[0])))
         {
-            throw new InvalidOperationException("GZip stores exactly one file. Choose a single file or use TAR.GZ.");
+            throw new InvalidOperationException(
+                $"{format.Name} stores exactly one file. Choose a single file or use {SingleFileCompanion(format.Id)}.");
         }
 
         var entries = BuildCreatePlan(sources, out var totalBytes, out var fileCount);
@@ -223,7 +261,11 @@ public sealed class ArchiveEngine
                 request, onProgress, pause, cancellationToken, entries, outputPath, level, bufferSize, plan, totalBytes, fileCount);
         }
 
-        var (archiveType, writerOptions) = CreateWriterOptions(format.Id, level, bufferSize);
+        if (format.Id is "bz2" or "zst" or "lz")
+        {
+            return ExecuteCreateSingleStream(
+                format.Id, entries, outputPath, tempPath, level, bufferSize, plan, onProgress, pause, cancellationToken, totalBytes, fileCount);
+        }
 
         var stopwatch = Stopwatch.StartNew();
         var progress = new ProgressTracker(onProgress, "Compressing", plan, fileCount, totalBytes, stopwatch);
@@ -235,8 +277,9 @@ public sealed class ArchiveEngine
         {
             using (var fileStream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, bufferSize, FileOptions.SequentialScan))
             using (var counting = new CountingWriteStream(fileStream, count => { Interlocked.Add(ref bytesWritten, count); }))
-            using (var writer = WriterFactory.OpenWriter(counting, archiveType, writerOptions))
+            using (var pipeline = OpenArchiveWriter(counting, format.Id, level, bufferSize))
             {
+                var writer = pipeline.Writer;
                 foreach (var item in entries)
                 {
                     pause.WaitIfPaused(cancellationToken);
@@ -263,6 +306,91 @@ public sealed class ArchiveEngine
                     entriesDone++;
                     progress.Report(item.EntryName, Interlocked.Read(ref bytesRead), entriesDone, Interlocked.Read(ref bytesWritten), force: true);
                 }
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            File.Move(tempPath, outputPath, overwrite: true);
+        }
+        catch
+        {
+            TryDeleteFile(tempPath);
+            throw;
+        }
+
+        stopwatch.Stop();
+        var finalSize = new FileInfo(outputPath).Length;
+        progress.Complete(fileCount, finalSize);
+        return new WorkerEvent
+        {
+            Type = "result",
+            Success = true,
+            OutputPath = outputPath,
+            Entries = fileCount,
+            InputBytes = totalBytes,
+            OutputBytes = finalSize,
+            Ratio = totalBytes > 0 ? (double)finalSize / totalBytes : 0,
+            ElapsedMs = stopwatch.ElapsedMilliseconds,
+            PowerSummary = plan.Summary,
+            Message = $"Created {Path.GetFileName(outputPath)}"
+        };
+    }
+
+    private static bool IsSingleFileFormat(string formatId) =>
+        formatId is "gz" or "bz2" or "zst" or "lz";
+
+    private static string SingleFileCompanion(string formatId) => formatId switch
+    {
+        "gz" => "TAR.GZ",
+        "bz2" => "TAR.BZ2",
+        "zst" => "TAR.ZST",
+        "lz" => "TAR.LZ",
+        _ => "TAR"
+    };
+
+    private static WorkerEvent ExecuteCreateSingleStream(
+        string formatId,
+        List<CreateEntry> entries,
+        string outputPath,
+        string tempPath,
+        int level,
+        int bufferSize,
+        PowerPlan plan,
+        Action<WorkerEvent>? onProgress,
+        PauseController pause,
+        CancellationToken cancellationToken,
+        long totalBytes,
+        int fileCount)
+    {
+        if (entries.Count != 1 || entries[0].IsDirectory || entries[0].SourcePath is null)
+        {
+            throw new ArgumentException("Single-file compression requires exactly one file.");
+        }
+
+        var kind = CompressedStreams.KindFromFormatId(formatId)
+                   ?? throw new ArgumentException($"Unsupported archive format: {formatId}");
+        var entry = entries[0];
+        var sourcePath = entry.SourcePath!;
+        var stopwatch = Stopwatch.StartNew();
+        var progress = new ProgressTracker(onProgress, "Compressing", plan, fileCount, totalBytes, stopwatch);
+        long bytesRead = 0;
+        long bytesWritten = 0;
+
+        try
+        {
+            using (var fileStream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, bufferSize, FileOptions.SequentialScan))
+            using (var counting = new CountingWriteStream(fileStream, count => Interlocked.Add(ref bytesWritten, count)))
+            using (var compressor = CompressedStreams.OpenCompression(counting, kind, level))
+            {
+                progress.SetFile(entry.EntryName, force: true);
+                using var source = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize, FileOptions.SequentialScan);
+                using var tracked = new ProgressReadStream(source, count =>
+                {
+                    var done = Interlocked.Add(ref bytesRead, count);
+                    progress.Report(entry.EntryName, done, 0, Interlocked.Read(ref bytesWritten));
+                });
+                pause.WaitIfPaused(cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                tracked.CopyTo(compressor, bufferSize);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -562,6 +690,11 @@ public sealed class ArchiveEngine
         }
 
         var bufferSize = Math.Clamp(request.BufferSizeKb, 64, 4096) * 1024;
+        if (CompressedStreams.IsSingleStreamFileName(archivePath))
+        {
+            return ExecuteSingleStreamRead(request, archivePath, outputRoot, plan, bufferSize, onProgress, pause, cancellationToken, testOnly);
+        }
+
         var options = CreateReaderOptions(request.Password, bufferSize);
         var selection = request.SelectedEntries is { Count: > 0 }
             ? new HashSet<string>(request.SelectedEntries, StringComparer.Ordinal)
@@ -599,7 +732,8 @@ public sealed class ArchiveEngine
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var entry = scan.Reader.Entry;
-                if (entry.IsDirectory || !IsSelected(entry.Key ?? string.Empty, selection))
+                var entryKey = ResolveEntryKey(scan.Reader, entry, archivePath);
+                if (entry.IsDirectory || !IsSelected(entryKey, selection))
                 {
                     continue;
                 }
@@ -622,7 +756,7 @@ public sealed class ArchiveEngine
             pause.WaitIfPaused(cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             var entry = session.Reader.Entry;
-            var key = entry.Key ?? string.Empty;
+            var key = ResolveEntryKey(session.Reader, entry, archivePath);
 
             if (!IsSelected(key, selection))
             {
@@ -748,6 +882,132 @@ public sealed class ArchiveEngine
         };
     }
 
+    private static WorkerEvent ExecuteSingleStreamRead(
+        WorkerRequest request,
+        string archivePath,
+        string? outputRoot,
+        PowerPlan plan,
+        int bufferSize,
+        Action<WorkerEvent>? onProgress,
+        PauseController pause,
+        CancellationToken cancellationToken,
+        bool testOnly)
+    {
+        var entryName = CompressedStreams.EntryNameFor(archivePath);
+        var selection = request.SelectedEntries is { Count: > 0 }
+            ? new HashSet<string>(request.SelectedEntries, StringComparer.Ordinal)
+            : null;
+        var archiveSize = GetArchiveSize(archivePath);
+        if (selection is not null && !IsSelected(entryName, selection))
+        {
+            return new WorkerEvent
+            {
+                Type = "result",
+                Success = true,
+                OutputPath = outputRoot ?? archivePath,
+                Entries = 0,
+                InputBytes = archiveSize,
+                PowerSummary = plan.Summary,
+                Message = testOnly ? "Tested 0 entries successfully" : "Extracted 0 entries"
+            };
+        }
+
+        var destinationPath = testOnly ? null : SafePath.Resolve(outputRoot!, entryName);
+        if (destinationPath is not null && File.Exists(destinationPath) && !request.Overwrite)
+        {
+            return new WorkerEvent
+            {
+                Type = "result",
+                Success = true,
+                OutputPath = outputRoot ?? archivePath,
+                Entries = 1,
+                Skipped = 1,
+                InputBytes = archiveSize,
+                PowerSummary = plan.Summary,
+                Message = testOnly ? "Tested 1 entry successfully" : "Extracted 1 entry · 1 skipped"
+            };
+        }
+
+        var stopwatch = Stopwatch.StartNew();
+        var progress = new ProgressTracker(onProgress, testOnly ? "Testing" : "Extracting", plan, 1, 0, stopwatch);
+        progress.SetFile(entryName, force: true);
+        long bytesDone = 0;
+        long bytesWritten = 0;
+        string? tempPath = null;
+
+        try
+        {
+            if (destinationPath is not null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
+                tempPath = Path.Combine(Path.GetDirectoryName(destinationPath)!, $".{Path.GetFileName(destinationPath)}.{Guid.NewGuid():N}.nzpart");
+            }
+
+            using (var decoder = CompressedStreams.OpenDecompression(archivePath))
+            using (var destination = destinationPath is null
+                       ? null
+                       : new FileStream(tempPath!, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize, FileOptions.SequentialScan))
+            {
+                var buffer = new byte[bufferSize];
+                int read;
+                while ((read = decoder.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    pause.WaitIfPaused(cancellationToken);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (destination is not null)
+                    {
+                        destination.Write(buffer, 0, read);
+                        bytesWritten += read;
+                    }
+                    bytesDone += read;
+                    progress.Report(entryName, bytesDone, 0, bytesWritten);
+                }
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            if (destinationPath is not null)
+            {
+                File.Move(tempPath!, destinationPath, overwrite: true);
+                tempPath = null;
+                if (request.PreserveFileTime)
+                {
+                    try
+                    {
+                        File.SetLastWriteTime(destinationPath, File.GetLastWriteTime(archivePath));
+                    }
+                    catch
+                    {
+                        // Timestamp restoration is best-effort on filesystems that reject it.
+                    }
+                }
+            }
+        }
+        catch
+        {
+            if (tempPath is not null)
+            {
+                TryDeleteFile(tempPath);
+            }
+            throw;
+        }
+
+        stopwatch.Stop();
+        progress.Complete(1, bytesWritten);
+        return new WorkerEvent
+        {
+            Type = "result",
+            Success = true,
+            OutputPath = outputRoot ?? archivePath,
+            Entries = 1,
+            InputBytes = archiveSize,
+            OutputBytes = bytesWritten,
+            Ratio = bytesWritten > 0 ? (double)archiveSize / bytesWritten : 0,
+            ElapsedMs = stopwatch.ElapsedMilliseconds,
+            PowerSummary = plan.Summary,
+            Message = testOnly ? "Tested 1 entry successfully" : "Extracted 1 entry"
+        };
+    }
+
     private static WorkerEvent ExecuteSevenZipRead(
         SevenZipArchive archive,
         string archivePath,
@@ -816,6 +1076,32 @@ public sealed class ArchiveEngine
         };
     }
 
+    private static WriterPipeline OpenArchiveWriter(Stream destination, string formatId, int level, int bufferSize)
+    {
+        if (formatId == "tar.zst")
+        {
+            var zstd = new CompressionStream(destination, CompressedStreams.MapZstdLevel(level), 0, leaveOpen: true);
+            try
+            {
+                var tar = new TarWriter(zstd, new TarWriterOptions(CompressionType.None, true)
+                {
+                    CompressionLevel = level,
+                    BufferSize = bufferSize,
+                    LeaveStreamOpen = true
+                });
+                return new WriterPipeline(tar, zstd);
+            }
+            catch
+            {
+                zstd.Dispose();
+                throw;
+            }
+        }
+
+        var (archiveType, writerOptions) = CreateWriterOptions(formatId, level, bufferSize);
+        return new WriterPipeline(WriterFactory.OpenWriter(destination, archiveType, writerOptions), null);
+    }
+
     private static (ArchiveType ArchiveType, IWriterOptions Options) CreateWriterOptions(string formatId, int level, int bufferSize)
     {
         return formatId switch
@@ -843,6 +1129,11 @@ public sealed class ArchiveEngine
                 BufferSize = bufferSize
             }),
             "tar.bz2" => (ArchiveType.Tar, new TarWriterOptions(CompressionType.BZip2, true)
+            {
+                CompressionLevel = level,
+                BufferSize = bufferSize
+            }),
+            "tar.lz" => (ArchiveType.Tar, new TarWriterOptions(CompressionType.LZip, true)
             {
                 CompressionLevel = level,
                 BufferSize = bufferSize
@@ -1114,10 +1405,25 @@ public sealed class ArchiveEngine
         }
     }
 
-    private static ArchiveEntryInfo ToInfo(IEntry entry)
+    /// <summary>
+    /// GZip streams written without an original filename (for example Python's gzip.compress)
+    /// expose an empty key. Fall back to the archive filename without its .gz extension so the
+    /// entry stays addressable for listing, selection and extraction.
+    /// </summary>
+    private static string ResolveEntryKey(IReader reader, IEntry entry, string archivePath)
+    {
+        var key = entry.Key ?? string.Empty;
+        if (key.Length == 0 && reader.Type == ArchiveType.GZip)
+        {
+            return CompressedStreams.EntryNameFor(archivePath);
+        }
+        return key;
+    }
+
+    private static ArchiveEntryInfo ToInfo(IEntry entry, string key)
     {
         return new ArchiveEntryInfo(
-            entry.Key ?? string.Empty,
+            key,
             entry.IsDirectory,
             entry.IsDirectory ? 0 : Math.Max(0, entry.Size),
             Math.Max(0, entry.CompressedSize),
@@ -1203,6 +1509,31 @@ public sealed class ArchiveEngine
     }
 
     private sealed record CreateEntry(string EntryName, string? SourcePath, bool IsDirectory, DateTime LastWriteTimeUtc);
+
+    private sealed class WriterPipeline : IDisposable
+    {
+        private readonly IDisposable? _extra;
+
+        public IWriter Writer { get; }
+
+        public WriterPipeline(IWriter writer, IDisposable? extra)
+        {
+            Writer = writer;
+            _extra = extra;
+        }
+
+        public void Dispose()
+        {
+            try
+            {
+                Writer.Dispose();
+            }
+            finally
+            {
+                _extra?.Dispose();
+            }
+        }
+    }
 
     private sealed class ReaderSession : IDisposable
     {

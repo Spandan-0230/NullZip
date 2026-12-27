@@ -138,7 +138,12 @@ public sealed class CreateViewModel : ObservableObject
         "tar" => "POSIX · uncompressed",
         "tar.gz" => "GZip-compressed TAR",
         "tar.bz2" => "BZip2-compressed TAR",
+        "tar.zst" => "Zstandard-compressed TAR",
+        "tar.lz" => "LZip-compressed TAR",
         "gz" => "Single-file GZip",
+        "bz2" => "Single-file BZip2",
+        "zst" => "Single-file Zstandard",
+        "lz" => "Single-file LZip",
         _ => string.Empty
     };
 
@@ -336,6 +341,10 @@ public sealed class CreateViewModel : ObservableObject
             if (SelectedFormat.Id == "tar")
             {
                 return "TAR stores files without compression, so the level has no effect.";
+            }
+            if (SelectedFormat.Id is "bz2" or "tar.bz2" or "lz" or "tar.lz")
+            {
+                return "This codec balances its block size automatically; the level slider is stored for consistency but has little effect.";
             }
 
             var quality = CompressionLevel switch
@@ -618,9 +627,16 @@ public sealed class CreateViewModel : ObservableObject
         {
             message = null; // The empty state explains what to do; Create stays disabled.
         }
-        else if (SelectedFormat.Id == "gz" && (Sources.Count != 1 || Sources[0].IsDirectory))
+        else if ((SelectedFormat.Id is "gz" or "bz2" or "zst" or "lz") && (Sources.Count != 1 || Sources[0].IsDirectory))
         {
-            message = "GZip stores exactly one file. Pick a single file, or switch to TAR.GZ for folders and multiple files.";
+            var companion = SelectedFormat.Id switch
+            {
+                "bz2" => "TAR.BZ2",
+                "zst" => "TAR.ZST",
+                "lz" => "TAR.LZ",
+                _ => "TAR.GZ"
+            };
+            message = $"{SelectedFormat.Name} stores exactly one file. Pick a single file, or switch to {companion} for folders and multiple files.";
         }
         else if (string.IsNullOrWhiteSpace(OutputPath))
         {

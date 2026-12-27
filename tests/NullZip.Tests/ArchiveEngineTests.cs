@@ -34,6 +34,8 @@ public sealed class ArchiveEngineTests : IDisposable
     [InlineData("tar")]
     [InlineData("tar.gz")]
     [InlineData("tar.bz2")]
+    [InlineData("tar.zst")]
+    [InlineData("tar.lz")]
     public void Create_Inspect_Extract_RoundTrip(string formatId)
     {
         var source = CreateSampleTree();
@@ -110,6 +112,181 @@ public sealed class ArchiveEngineTests : IDisposable
         });
         Assert.True(extract.Success);
         Assert.Equal("hello NullZip", File.ReadAllText(Path.Combine(output, "hello.txt")));
+    }
+
+    [Fact]
+    public void GZip_Without_OriginalFileName_FallsBackToArchiveStem()
+    {
+        // GZipStream writes a bare header with no FNAME field, like Python's gzip.compress.
+        var payload = System.Text.Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("gzip stream without a header name\n", 200)));
+        var archivePath = Path.Combine(_root, "nameless.txt.gz");
+        using (var file = File.Create(archivePath))
+        using (var gzip = new GZipStream(file, CompressionLevel.Optimal))
+        {
+            gzip.Write(payload);
+        }
+
+        var inspection = _engine.Inspect(archivePath);
+        Assert.Equal("gz", inspection.FormatId);
+        var entry = Assert.Single(inspection.Entries);
+        Assert.Equal("nameless.txt", entry.Key);
+        Assert.Equal(payload.Length, entry.Size);
+        Assert.Equal(payload.Length, inspection.TotalUncompressedSize);
+
+        var output = Path.Combine(_root, "nameless-out");
+        var extract = Run(new WorkerRequest
+        {
+            Operation = WorkerOperation.Extract,
+            InputPath = archivePath,
+            OutputPath = output,
+            Overwrite = true
+        });
+        Assert.True(extract.Success);
+        Assert.Equal(1, extract.Entries);
+        Assert.Equal(payload, File.ReadAllBytes(Path.Combine(output, "nameless.txt")));
+
+        var test = Run(new WorkerRequest
+        {
+            Operation = WorkerOperation.Test,
+            InputPath = archivePath
+        });
+        Assert.True(test.Success);
+    }
+
+    [Theory]
+    [InlineData("gz", ".gz")]
+    [InlineData("bz2", ".bz2")]
+    [InlineData("zst", ".zst")]
+    [InlineData("lz", ".lz")]
+    public void Create_Inspect_Extract_SingleFile_RoundTrip(string formatId, string extension)
+    {
+        var source = CreateSampleTree();
+        var input = Path.Combine(source, "hello.txt");
+        var archivePath = Path.Combine(_root, "hello.txt" + extension);
+
+        var create = Run(new WorkerRequest
+        {
+            Operation = WorkerOperation.Create,
+            Sources = [input],
+            OutputPath = archivePath,
+            FormatId = formatId,
+            CompressionLevel = 5
+        });
+        Assert.True(create.Success);
+        Assert.True(File.Exists(archivePath));
+        Assert.Equal(1, create.Entries);
+
+        var inspection = _engine.Inspect(archivePath);
+        Assert.Equal(formatId, inspection.FormatId);
+        Assert.Equal(ArchiveFormatCatalog.Find(formatId)!.Name, inspection.FormatName);
+        var entry = Assert.Single(inspection.Entries);
+        Assert.Equal("hello.txt", entry.Key);
+        Assert.False(entry.IsDirectory);
+        Assert.Equal(new FileInfo(input).Length, entry.Size);
+        Assert.Equal(entry.Size, inspection.TotalUncompressedSize);
+
+        var output = Path.Combine(_root, "single-out-" + formatId);
+        var extract = Run(new WorkerRequest
+        {
+            Operation = WorkerOperation.Extract,
+            InputPath = archivePath,
+            OutputPath = output,
+            Overwrite = true
+        });
+        Assert.True(extract.Success);
+        Assert.Equal(1, extract.Entries);
+        Assert.Equal("hello NullZip", File.ReadAllText(Path.Combine(output, "hello.txt")));
+
+        var test = Run(new WorkerRequest
+        {
+            Operation = WorkerOperation.Test,
+            InputPath = archivePath
+        });
+        Assert.True(test.Success);
+        Assert.Equal(1, test.Entries);
+    }
+
+    [Theory]
+    [InlineData("gz")]
+    [InlineData("bz2")]
+    [InlineData("zst")]
+    [InlineData("lz")]
+    public void SingleFile_Formats_Reject_Folders_And_MultipleFiles(string formatId)
+    {
+        var source = CreateSampleTree();
+        var archivePath = Path.Combine(_root, "reject" + ArchiveFormatCatalog.Find(formatId)!.Extension);
+        var folderEx = Assert.Throws<InvalidOperationException>(() => Run(new WorkerRequest
+        {
+            Operation = WorkerOperation.Create,
+            Sources = [source],
+            OutputPath = archivePath,
+            FormatId = formatId
+        }));
+        Assert.Contains("exactly one file", folderEx.Message);
+
+        var multiEx = Assert.Throws<InvalidOperationException>(() => Run(new WorkerRequest
+        {
+            Operation = WorkerOperation.Create,
+            Sources = [Path.Combine(source, "hello.txt"), Path.Combine(source, "nested", "deep", "note.txt")],
+            OutputPath = archivePath,
+            FormatId = formatId
+        }));
+        Assert.Contains("exactly one file", multiEx.Message);
+        Assert.False(File.Exists(archivePath));
+    }
+
+    [Fact]
+    public void Xz_Fixtures_Inspect_Extract_And_Test()
+    {
+        var fixtures = Path.Combine(AppContext.BaseDirectory, "Fixtures");
+        var expected = string.Concat(Enumerable.Repeat("NullZip XZ fixture line.\n", 64));
+
+        var xzPath = Path.Combine(fixtures, "sample.txt.xz");
+        var xzInspection = _engine.Inspect(xzPath);
+        Assert.Equal("xz", xzInspection.FormatId);
+        var xzEntry = Assert.Single(xzInspection.Entries);
+        Assert.Equal("sample.txt", xzEntry.Key);
+        Assert.Equal(expected.Length, xzInspection.TotalUncompressedSize);
+
+        var xzOut = Path.Combine(_root, "xz-out");
+        var xzExtract = Run(new WorkerRequest
+        {
+            Operation = WorkerOperation.Extract,
+            InputPath = xzPath,
+            OutputPath = xzOut,
+            Overwrite = true
+        });
+        Assert.True(xzExtract.Success);
+        Assert.Equal(expected, File.ReadAllText(Path.Combine(xzOut, "sample.txt")));
+
+        var xzTest = Run(new WorkerRequest { Operation = WorkerOperation.Test, InputPath = xzPath });
+        Assert.True(xzTest.Success);
+
+        var tarPath = Path.Combine(fixtures, "sample.tar.xz");
+        var tarInspection = _engine.Inspect(tarPath);
+        Assert.Equal("tar.xz", tarInspection.FormatId);
+        Assert.Contains(tarInspection.Entries, e => e.Key == "folder/hello.txt");
+
+        var tarOut = Path.Combine(_root, "tarxz-out");
+        var tarExtract = Run(new WorkerRequest
+        {
+            Operation = WorkerOperation.Extract,
+            InputPath = tarPath,
+            OutputPath = tarOut,
+            Overwrite = true
+        });
+        Assert.True(tarExtract.Success);
+        Assert.Equal(expected, File.ReadAllText(Path.Combine(tarOut, "folder", "hello.txt")));
+
+        Assert.False(ArchiveFormatCatalog.Find("xz")!.CanCreate);
+        var creationEx = Assert.Throws<ArgumentException>(() => Run(new WorkerRequest
+        {
+            Operation = WorkerOperation.Create,
+            Sources = [Path.Combine(fixtures, "sample.txt.xz")],
+            OutputPath = Path.Combine(_root, "nope.xz"),
+            FormatId = "xz"
+        }));
+        Assert.Contains("not available", creationEx.Message);
     }
 
     [Fact]

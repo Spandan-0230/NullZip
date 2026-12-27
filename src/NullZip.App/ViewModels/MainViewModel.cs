@@ -18,6 +18,7 @@ public enum NavPage
     Home,
     Create,
     Browse,
+    Benchmark,
     Tools,
     Queue,
     Settings
@@ -79,6 +80,7 @@ public sealed class MainViewModel : ObservableObject
         Home = new HomeViewModel(this);
         Create = new CreateViewModel(this);
         Browse = new BrowseViewModel(this);
+        Benchmark = new BenchmarkViewModel(this);
         Tools = new ToolsViewModel(this);
         Queue = new QueueViewModel(this);
         SettingsVm = new SettingsViewModel(this);
@@ -98,6 +100,7 @@ public sealed class MainViewModel : ObservableObject
     public HomeViewModel Home { get; }
     public CreateViewModel Create { get; }
     public BrowseViewModel Browse { get; }
+    public BenchmarkViewModel Benchmark { get; }
     public ToolsViewModel Tools { get; }
     public QueueViewModel Queue { get; }
     public SettingsViewModel SettingsVm { get; }
@@ -422,6 +425,7 @@ public sealed class MainViewModel : ObservableObject
             new() { Title = "Go to Home", Subtitle = "Dashboard, recents, and quick actions", Group = "Navigate", Icon = FindGeometry("IconHome"), Keywords = "dashboard start", Action = () => Navigate(NavPage.Home) },
             new() { Title = "Create archive", Subtitle = "Compress files and folders", Group = "Navigate", Icon = FindGeometry("IconArchive"), Keywords = "compress zip 7z new", Action = () => Navigate(NavPage.Create) },
             new() { Title = "Browse archive", Subtitle = "Inspect and extract archive contents", Group = "Navigate", Icon = FindGeometry("IconFolderOpen"), Keywords = "open zip 7z rar extract", Action = () => Navigate(NavPage.Browse) },
+            new() { Title = "Open benchmark", Subtitle = "Compare compression ratio against encode and decode speed", Group = "Navigate", Icon = FindGeometry("IconBolt"), Keywords = "benchmark speed performance measure throughput ratio codec", Action = () => Navigate(NavPage.Benchmark) },
             new() { Title = "Open tools", Subtitle = "Compute checksums and verify file integrity", Group = "Navigate", Icon = FindGeometry("IconTools"), Keywords = "checksum hash verify sha256 sha512 sha384 sha1 blake3 blake2sp crc32 crc64 xxh64 integrity", Action = () => Navigate(NavPage.Tools) },
             new() { Title = "Open job queue", Subtitle = "Monitor, pause, resume, or cancel jobs", Group = "Navigate", Icon = FindGeometry("IconQueue"), Keywords = "jobs progress", Action = () => Navigate(NavPage.Queue) },
             new() { Title = "Open settings", Subtitle = "Power Draw, defaults, motion, and privacy", Group = "Navigate", Icon = FindGeometry("IconSettings"), Keywords = "preferences options", Action = () => Navigate(NavPage.Settings) },
@@ -476,6 +480,7 @@ public sealed class MainViewModel : ObservableObject
         NavPage.Home => Home,
         NavPage.Create => Create,
         NavPage.Browse => Browse,
+        NavPage.Benchmark => Benchmark,
         NavPage.Tools => Tools,
         NavPage.Queue => Queue,
         NavPage.Settings => SettingsVm,

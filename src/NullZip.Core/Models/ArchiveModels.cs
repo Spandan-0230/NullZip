@@ -61,11 +61,15 @@ public static class ArchiveFormatCatalog
         new() { Id = "tar", Name = "TAR", Extension = ".tar", Description = "Uncompressed POSIX archive for pipelines.", CanCreate = true },
         new() { Id = "tar.gz", Name = "TAR.GZ", Extension = ".tar.gz", Description = "TAR with GZip compression.", CanCreate = true },
         new() { Id = "tar.bz2", Name = "TAR.BZ2", Extension = ".tar.bz2", Description = "TAR with BZip2 compression.", CanCreate = true },
+        new() { Id = "tar.zst", Name = "TAR.ZST", Extension = ".tar.zst", Description = "TAR with fast Zstandard compression.", CanCreate = true },
+        new() { Id = "tar.lz", Name = "TAR.LZ", Extension = ".tar.lz", Description = "TAR with LZip (LZMA) compression.", CanCreate = true },
         new() { Id = "gz", Name = "GZip", Extension = ".gz", Description = "Single-file GZip compression.", CanCreate = true },
-        new() { Id = "rar", Name = "RAR", Extension = ".rar", Description = "Read and extract RAR4 / RAR5 archives.", CanCreate = false },
+        new() { Id = "bz2", Name = "BZip2", Extension = ".bz2", Description = "Single-file BZip2 compression.", CanCreate = true },
+        new() { Id = "zst", Name = "Zstandard", Extension = ".zst", Description = "Single-file Zstandard compression.", CanCreate = true },
+        new() { Id = "lz", Name = "LZip", Extension = ".lz", Description = "Single-file LZip compression.", CanCreate = true },
+        new() { Id = "xz", Name = "XZ", Extension = ".xz", Description = "Read and extract single-file XZ streams.", CanCreate = false },
         new() { Id = "tar.xz", Name = "TAR.XZ", Extension = ".tar.xz", Description = "Read and extract XZ-compressed TAR archives.", CanCreate = false },
-        new() { Id = "tar.zst", Name = "TAR.ZST", Extension = ".tar.zst", Description = "Read and extract Zstandard TAR archives.", CanCreate = false },
-        new() { Id = "tar.lz", Name = "TAR.LZ", Extension = ".tar.lz", Description = "Read and extract LZip-compressed TAR archives.", CanCreate = false }
+        new() { Id = "rar", Name = "RAR", Extension = ".rar", Description = "Read and extract RAR4 / RAR5 archives.", CanCreate = false }
     ];
 
     public static IReadOnlyList<ArchiveFormatOption> Creatable { get; } = All.Where(f => f.CanCreate).ToArray();
@@ -113,7 +117,7 @@ public static class ArchiveFormatCatalog
         if (name.EndsWith(".zip") || name.EndsWith(".jar") || name.EndsWith(".apk") || name.EndsWith(".docx") || name.EndsWith(".xlsx") || name.EndsWith(".pptx") || name.EndsWith(".epub") || name.EndsWith(".nupkg")) return "zip";
         if (name.EndsWith(".rar")) return "rar";
         if (name.EndsWith(".gz") || name.EndsWith(".gzip")) return "gz";
-        if (name.EndsWith(".bz2") || name.EndsWith(".bzip2")) return "bzip2";
+        if (name.EndsWith(".bz2") || name.EndsWith(".bzip2")) return "bz2";
         if (name.EndsWith(".xz")) return "xz";
         if (name.EndsWith(".zst") || name.EndsWith(".zstd")) return "zst";
         if (name.EndsWith(".lz")) return "lz";

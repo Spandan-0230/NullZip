@@ -1,5 +1,3 @@
-using System.Diagnostics;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using NullZip.Core.Engine;
@@ -40,7 +38,7 @@ catch (Exception ex)
 }
 
 var plan = PowerPlanner.Create(PowerPlanner.Parse(request.PowerMode));
-WorkerRuntime.ApplyPowerPlan(plan);
+PowerRuntime.Apply(plan);
 
 using var pause = new PauseController();
 using var cancellation = new CancellationTokenSource();
@@ -108,58 +106,4 @@ catch (Exception ex)
         PowerSummary = plan.Summary
     });
     return 1;
-}
-
-static class WorkerRuntime
-{
-    private const int ProcessPowerThrottling = 4;
-    private const uint PowerThrottlingExecutionSpeed = 0x1;
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ProcessPowerThrottlingState
-    {
-        public uint Version;
-        public uint ControlMask;
-        public uint StateMask;
-    }
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetProcessInformation(IntPtr process, int informationClass, ref ProcessPowerThrottlingState information, uint informationLength);
-
-    [DllImport("kernel32.dll")]
-    private static extern IntPtr GetCurrentProcess();
-
-    public static void ApplyPowerPlan(PowerPlan plan)
-    {
-        try
-        {
-            using var process = Process.GetCurrentProcess();
-            process.PriorityClass = plan.Priority switch
-            {
-                WorkerPriority.BelowNormal => ProcessPriorityClass.BelowNormal,
-                WorkerPriority.AboveNormal => ProcessPriorityClass.AboveNormal,
-                _ => ProcessPriorityClass.Normal
-            };
-        }
-        catch
-        {
-            // Priority is an optimization. Never fail a job because the OS rejected it.
-        }
-
-        try
-        {
-            var state = new ProcessPowerThrottlingState
-            {
-                Version = 1,
-                ControlMask = PowerThrottlingExecutionSpeed,
-                StateMask = plan.EfficiencyThrottling ? PowerThrottlingExecutionSpeed : 0
-            };
-            SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, ref state, (uint)Marshal.SizeOf<ProcessPowerThrottlingState>());
-        }
-        catch
-        {
-            // Efficiency throttling is only available on newer Windows versions.
-        }
-    }
 }

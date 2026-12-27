@@ -50,6 +50,7 @@ public partial class MainWindow : Window
             [NavHome] = NavPage.Home,
             [NavCreate] = NavPage.Create,
             [NavBrowse] = NavPage.Browse,
+            [NavBenchmark] = NavPage.Benchmark,
             [NavTools] = NavPage.Tools,
             [NavQueue] = NavPage.Queue,
             [NavSettings] = NavPage.Settings

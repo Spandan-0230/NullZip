@@ -41,6 +41,9 @@
     <DataTemplate DataType="{x:Type vm:BrowseViewModel}">
       <views:BrowseView/>
     </DataTemplate>
+    <DataTemplate DataType="{x:Type vm:BenchmarkViewModel}">
+      <views:BenchmarkView/>
+    </DataTemplate>
     <DataTemplate DataType="{x:Type vm:ToolsViewModel}">
       <views:ToolsView/>
     </DataTemplate>
@@ -210,6 +213,9 @@
               <Border Style="{StaticResource NzDivider}" Margin="11,14,11,14"/>
 
               <TextBlock Text="TOOLKIT" Style="{StaticResource NzOverline}" Margin="11,0,0,8"/>
+              <RadioButton x:Name="NavBenchmark" Style="{StaticResource NzNavItem}" GroupName="PrimaryNav" Tag="{StaticResource IconBolt}" Checked="OnNavChecked" AutomationProperties.Name="Benchmark compression formats">
+                <TextBlock Text="Benchmark"/>
+              </RadioButton>
               <RadioButton x:Name="NavTools" Style="{StaticResource NzNavItem}" GroupName="PrimaryNav" Tag="{StaticResource IconTools}" Checked="OnNavChecked" AutomationProperties.Name="Tools and checksums">
                 <TextBlock Text="Tools"/>
               </RadioButton>
