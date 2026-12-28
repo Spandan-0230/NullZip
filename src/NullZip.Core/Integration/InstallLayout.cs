@@ -25,4 +25,7 @@ public static class InstallLayout
 
     public static string SettingsDirectory(string roamingAppData) =>
         Path.Combine(roamingAppData, AppName);
+
+    public static string UpdatesDirectory(string localAppData) =>
+        Path.Combine(localAppData, AppName, "updates");
 }

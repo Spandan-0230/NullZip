@@ -58,6 +58,8 @@ public partial class App : Application
         {
             _viewModel.HandleCommandLineArgs(e.Args);
         }
+
+        _viewModel.StartBackgroundServices();
     }
 
     protected override void OnExit(ExitEventArgs e)

@@ -86,6 +86,7 @@ public sealed class MainViewModel : ObservableObject
         Tools = new ToolsViewModel(this);
         Queue = new QueueViewModel(this);
         SettingsVm = new SettingsViewModel(this);
+        Updater = new AppUpdater(this);
 
         _currentPage = Home;
 
@@ -106,6 +107,13 @@ public sealed class MainViewModel : ObservableObject
     public ToolsViewModel Tools { get; }
     public QueueViewModel Queue { get; }
     public SettingsViewModel SettingsVm { get; }
+    public AppUpdater Updater { get; }
+
+    /// <summary>Starts background checks that should not run before the main window exists.</summary>
+    public void StartBackgroundServices()
+    {
+        Updater.StartAutomatic();
+    }
 
     public event Action? NavigationChanged;
     public event Action? PaletteOpened;
@@ -567,7 +575,8 @@ public sealed class MainViewModel : ObservableObject
                     AppServices.SaveSettings();
                     ShowToast(Settings.ReducedMotion ? "Reduced motion on" : "Reduced motion off", "Animations updated", "IconCheck");
                 } },
-            new() { Title = "Open settings folder", Subtitle = SettingsStore.DirectoryPath, Group = "Actions", Icon = FindGeometry("IconSettings"), Keywords = "appdata config", Action = () => SettingsVm.OpenSettingsFolder() }
+            new() { Title = "Open settings folder", Subtitle = SettingsStore.DirectoryPath, Group = "Actions", Icon = FindGeometry("IconSettings"), Keywords = "appdata config", Action = () => SettingsVm.OpenSettingsFolder() },
+            new() { Title = "Check for updates", Subtitle = "Look for a newer NullZip release on GitHub", Group = "Actions", Icon = FindGeometry("IconBolt"), Keywords = "upgrade version github release update", Action = () => Updater.CheckNowCommand.Execute(null) }
         };
 
         foreach (var recent in Settings.RecentArchives.Where(File.Exists).Take(6))
@@ -616,6 +625,7 @@ public sealed class MainViewModel : ObservableObject
     private void OnJobsStateChanged()
     {
         RefreshJobStatus();
+        Updater.NotifyJobsChanged();
     }
 
     private void OnJobFinished(JobItem job)
@@ -727,6 +737,7 @@ public sealed class MainViewModel : ObservableObject
     public void Shutdown()
     {
         _toastTimer.Stop();
+        Updater.Dispose();
         AppServices.Jobs.Shutdown();
         AppServices.SaveSettings();
     }

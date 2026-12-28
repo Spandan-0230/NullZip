@@ -264,6 +264,25 @@ public sealed class SettingsViewModel : ObservableObject
         }
     }
 
+    public AppUpdater Updater => _main.Updater;
+
+    public bool AutomaticUpdates
+    {
+        get => S.AutomaticUpdates;
+        set
+        {
+            if (S.AutomaticUpdates == value)
+            {
+                return;
+            }
+
+            S.AutomaticUpdates = value;
+            AppServices.SaveSettings();
+            Raise();
+            _main.Updater.OnAutomaticSettingChanged();
+        }
+    }
+
     public string ShellExePath => ShellIntegration.CurrentExePath;
     public string SettingsPath => SettingsStore.FilePath;
     public string VersionText => "NullZip " + (typeof(SettingsViewModel).Assembly.GetName().Version?.ToString(3) ?? "0.1.0");
@@ -284,7 +303,8 @@ public sealed class SettingsViewModel : ObservableObject
                      nameof(ReducedMotion), nameof(MotionNote), nameof(DefaultFormat), nameof(DefaultCompressionLevel),
                      nameof(DefaultCompressionLabel), nameof(SelectedBufferOption), nameof(OverwriteExisting),
                      nameof(PreserveTimestamps), nameof(ToastsEnabled), nameof(MinimizeToTray),
-                     nameof(ContextMenusEnabled), nameof(AssociationsEnabled), nameof(ShellStatusText)
+                     nameof(AutomaticUpdates), nameof(ContextMenusEnabled), nameof(AssociationsEnabled),
+                     nameof(ShellStatusText)
                  })
         {
             Raise(nameof(name));
@@ -346,11 +366,13 @@ public sealed class SettingsViewModel : ObservableObject
         S.OverwriteExisting = fresh.OverwriteExisting;
         S.ToastsEnabled = fresh.ToastsEnabled;
         S.MinimizeToTray = fresh.MinimizeToTray;
+        S.AutomaticUpdates = fresh.AutomaticUpdates;
         S.Favorites.Clear();
         S.RecentArchives.Clear();
         S.RecentLocations.Clear();
         S.ChecksumAlgorithms = [];
         AppServices.SaveSettings();
+        _main.Updater.OnAutomaticSettingChanged();
         _main.Tools.ReloadFromSettings();
         Refresh();
         _main.Home.Refresh();

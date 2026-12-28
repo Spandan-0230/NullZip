@@ -11,6 +11,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using NullZip.App.Services;
 using NullZip.App.ViewModels;
+using NullZip.Core.Integration;
 using NullZip.Core.Models;
 
 namespace NullZip.App;
@@ -44,6 +45,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        ApplyStartupSize();
 
         _navMap = new Dictionary<RadioButton, NavPage>
         {
@@ -65,6 +67,24 @@ public partial class MainWindow : Window
         Closed += (_, _) => DisposeShellServices();
         Activated += (_, _) => _taskbar?.ClearOverlay();
         SourceInitialized += OnSourceInitialized;
+    }
+
+    private void ApplyStartupSize()
+    {
+        // Never open larger than the primary work area; laptops at 1366x768 and high-DPI
+        // displays would otherwise place the title bar or bottom edge off-screen.
+        var workArea = SystemParameters.WorkArea;
+        var fit = WindowSizing.Fit(
+            WindowSizing.DefaultWidth,
+            WindowSizing.DefaultHeight,
+            WindowSizing.PreferredMinWidth,
+            WindowSizing.PreferredMinHeight,
+            workArea.Width,
+            workArea.Height);
+        MinWidth = fit.MinWidth;
+        MinHeight = fit.MinHeight;
+        Width = fit.Width;
+        Height = fit.Height;
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)

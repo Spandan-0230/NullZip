@@ -318,6 +318,48 @@
         </StackPanel>
       </Border>
 
+      <!-- Updates -->
+      <Border Background="#0A0A0A" BorderBrush="#1C1C1C" BorderThickness="1" CornerRadius="16" Padding="18,16" Margin="0,14,0,0">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+          </Grid.ColumnDefinitions>
+          <StackPanel Margin="2,0,24,0">
+            <StackPanel Orientation="Horizontal">
+              <Border Width="38" Height="38" CornerRadius="11" Background="#151515" BorderBrush="#262626" BorderThickness="1" VerticalAlignment="Center">
+                <Path Data="M12,3 V15 M7,10 L12,15 L17,10 M4,19 V20 H20 V19" Stroke="#FFFFFF" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="17" Height="17" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              </Border>
+              <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+                <TextBlock Text="App updates" FontSize="15" FontWeight="SemiBold"/>
+                <TextBlock Text="Checks GitHub Releases and installs newer versions from inside the app." Style="{StaticResource NzHint}" Margin="0,3,0,0"/>
+              </StackPanel>
+            </StackPanel>
+
+            <CheckBox Style="{StaticResource NzSwitch}" IsChecked="{Binding AutomaticUpdates, Mode=TwoWay}" Margin="0,14,0,0" AutomationProperties.Name="Automatic updates">
+              <StackPanel Margin="0,0,12,0">
+                <TextBlock Text="Install new releases automatically" FontSize="13" FontWeight="Medium" Foreground="#FFFFFF"/>
+                <TextBlock Text="Checks at startup and every six hours, downloads the installer for this PC, verifies its integrity and architecture, then restarts only when no archive jobs are active. You can still check manually when this is off." Style="{StaticResource NzHint}" Margin="0,3,0,0" TextWrapping="Wrap" LineHeight="17"/>
+              </StackPanel>
+            </CheckBox>
+
+            <Border Background="#0D0D0D" BorderBrush="#1F1F1F" BorderThickness="1" CornerRadius="10" Padding="12,9" Margin="0,13,0,0">
+              <TextBlock Text="{Binding Updater.StatusText}" FontSize="12" Foreground="#C8C8C8" TextWrapping="Wrap" LineHeight="18" AutomationProperties.LiveSetting="Polite"/>
+            </Border>
+          </StackPanel>
+
+          <StackPanel Grid.Column="1" VerticalAlignment="Center">
+            <Button Style="{StaticResource NzSecondaryButton}" Command="{Binding Updater.CheckNowCommand}" MinWidth="178" AutomationProperties.Name="Check for updates">
+              <StackPanel Orientation="Horizontal">
+                <Path Data="M12,3 V15 M7,10 L12,15 L17,10 M4,19 V20 H20 V19" Stroke="#FFFFFF" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <TextBlock Text="Check for updates"/>
+              </StackPanel>
+            </Button>
+            <TextBlock Text="{Binding Updater.CurrentVersionText, StringFormat=Installed version {0}}" Style="{StaticResource NzHint}" HorizontalAlignment="Center" Margin="0,9,0,0"/>
+          </StackPanel>
+        </Grid>
+      </Border>
+
       <!-- About & data -->
       <Border Background="#0A0A0A" BorderBrush="#1C1C1C" BorderThickness="1" CornerRadius="16" Padding="18,16" Margin="0,14,0,0">
         <Grid>
@@ -336,7 +378,7 @@
               </StackPanel>
             </StackPanel>
             <TextBlock Text="{Binding NoticesText}" Style="{StaticResource NzHint}" Margin="0,12,0,0" TextWrapping="Wrap"/>
-            <TextBlock Text="No accounts, no telemetry, no network calls. Favorites, recents, and settings live in a single JSON file on this PC." FontSize="11.5" Foreground="#7A7A7A" TextWrapping="Wrap" Margin="0,6,0,0" LineHeight="17"/>
+            <TextBlock Text="No accounts and no telemetry. The updater contacts GitHub Releases only, and automatic updates can be turned off. Favorites, recents, and settings live in a single JSON file on this PC." FontSize="11.5" Foreground="#7A7A7A" TextWrapping="Wrap" Margin="0,6,0,0" LineHeight="17"/>
             <Border Background="#0D0D0D" BorderBrush="#1F1F1F" BorderThickness="1" CornerRadius="9" Padding="10,7" Margin="0,12,0,0" HorizontalAlignment="Left">
               <TextBlock Text="{Binding SettingsPath}" FontFamily="{StaticResource NzMono}" FontSize="11" Foreground="#A8A8A8" TextTrimming="CharacterEllipsis" ToolTip="{Binding SettingsPath}"/>
             </Border>

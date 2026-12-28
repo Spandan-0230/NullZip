@@ -44,6 +44,7 @@ public static class Uninstaller
             ShellIntegration.UninstallAssociations();
             ShellIntegration.UninstallContextMenus();
             RemoveShortcuts();
+            RemoveUpdateCache();
             Registry.CurrentUser.DeleteSubKeyTree(ShellDefinitions.UninstallKey, throwOnMissingSubKey: false);
             ScheduleInstallFolderRemoval(installLocation);
             return 0;
@@ -119,6 +120,23 @@ public static class Uninstaller
         if (File.Exists(path))
         {
             File.Delete(path);
+        }
+    }
+
+    private static void RemoveUpdateCache()
+    {
+        try
+        {
+            var updates = InstallLayout.UpdatesDirectory(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+            if (Directory.Exists(updates))
+            {
+                Directory.Delete(updates, recursive: true);
+            }
+        }
+        catch
+        {
+            // Cached installers are harmless if a file is still in use.
         }
     }
 

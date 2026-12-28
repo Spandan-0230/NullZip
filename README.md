@@ -8,8 +8,8 @@ application written from scratch, with a pure `#000000` black interface in white
 and grayscale, a built-in 7z engine, an out-of-process worker, a command-line
 interface, a self-extracting archive builder, and a per-user installer.
 
-Your files never leave your PC. There are no accounts, no telemetry, and no
-network calls.
+Your files never leave your PC. There are no accounts and no telemetry. The only
+network feature is the updater, which contacts GitHub Releases and can be turned off.
 
 ---
 
@@ -37,6 +37,10 @@ network calls.
 - **Windows integration** - a cascading **NullZip** submenu in Explorer for add,
   extract, quick 7z/ZIP, email, and CRC SHA actions, plus tray icon, taskbar progress,
   notifications, and file associations. No administrator rights needed.
+- **In-app updates** - checks GitHub Releases automatically, downloads the installer
+  for your architecture, verifies its SHA-256 digest and PE architecture, then updates
+  and restarts when no archive jobs are running. Manual checks and an off switch live
+  in Settings.
 
 ---
 
@@ -146,7 +150,7 @@ in `.exe`).
 | **Benchmark** | Pick formats, compression level, and payload size; watch live progress; compare ratio, encode speed, and decode speed; cancellable. |
 | **Tools** | Checksum Toolkit: add files or folders, pick algorithms, compute in one pass, copy digests, and verify against a pasted expected hash. |
 | **Queue** | Live job list with progress, speed, ETA, pause/resume, cancel, retry, remove, and clear finished. Retrying a job asks for Power Draw again. |
-| **Settings** | Power Draw defaults and remember-choice behavior, new-archive defaults, I/O buffer size, Reduce motion, overwrite/timestamp/notification/tray behavior, Explorer integration, version and privacy info. |
+| **Settings** | Power Draw defaults and remember-choice behavior, new-archive defaults, I/O buffer size, Reduce motion, overwrite/timestamp/notification/tray behavior, Explorer integration, automatic updates with manual check, version and privacy info. |
 
 ### Command palette and keyboard shortcuts
 
@@ -172,6 +176,8 @@ supports arrow keys, Page Up/Down, Home/End, and Enter.
   transitions.
 - Animations are short and compositor-friendly for smooth 60/120 Hz displays.
 - All UI colors are pure black, white, and grays - no color accents.
+- The startup window clamps to the available work area, so the title bar and bottom
+  edge stay visible on 1366x768 laptops and high-DPI displays.
 
 ---
 
@@ -257,9 +263,26 @@ rights are required.
   - Taskbar progress mirrors active jobs and shows terminal states.
   - In-app toasts, mirrored as Windows notifications when NullZip is in the
     background.
+- **In-app updates**:
+  - On by default. Checks
+    `https://api.github.com/repos/Spandan-0230/NullZip/releases/latest` at startup
+    (after a short delay) and every six hours while NullZip is open.
+  - Picks `NullZipSetup-win-arm64.exe` or `NullZipSetup-win-x64.exe` for the running
+    architecture, downloads only from the official release URL, and verifies file
+    size, the release asset's SHA-256 digest when GitHub provides one, and the PE
+    machine type before running it.
+  - When no archive job is active or queued, launches the installer silently with the
+    current install folder, shortcut and Explorer choices preserved, waits for the old
+    process to exit, installs, and reopens NullZip. If jobs are running, the update
+    waits until the queue is empty.
+  - Cached installers live in `%LOCALAPPDATA%\NullZip\updates` and are removed on the
+    next launch or uninstall. A log is written to `%LOCALAPPDATA%\NullZip\logs\update.log`.
+  - Settings has an **Install new releases automatically** switch, a **Check for
+    updates** button, and live status text. Development or portable copies are not
+    overwritten by automatic updates.
 - **Uninstall**: `NullZip.exe --uninstall` (add `--silent` for unattended removal), or
   use Windows Settings > Apps. Uninstall removes the install folder, shortcuts, ARP
-  entry, and NullZip's own registry entries.
+  entry, cached update installers, and NullZip's own registry entries.
 
 ### Setup options
 
@@ -271,10 +294,16 @@ NullZipSetup-win-x64.exe [options]
 --desktop                 Create a desktop shortcut
 --no-desktop              Do not create a desktop shortcut (default)
 --no-context-menus        Skip Explorer context menu registration
+--context-menus           Register Explorer context menus (default)
 --no-associations         Skip archive association registration
+--associations            Register archive associations (default)
 --launch                  Launch NullZip after install
 --no-launch               Do not launch after install (default in silent mode)
+--wait-for-pid <pid>      Wait for an existing NullZip process to exit before installing
 ```
+
+`--wait-for-pid` is used by the in-app updater so the old app can close cleanly before
+its files are replaced.
 
 ### App maintenance flags
 
@@ -409,13 +438,17 @@ Run `NullZip.Cli help <command>` for full option details. Highlights:
 
 ## Privacy
 
-- No accounts, no telemetry, no analytics, no network calls.
+- No accounts, no telemetry, and no analytics. Archive data is never uploaded.
+- Automatic updates are the only network feature. They contact GitHub's release API
+  and release asset URL over HTTPS, can be turned off in Settings, and store only the
+  downloaded installer and a local update log. Manual update checks work when
+  automatic updates are off.
 - Settings, favorites, recents, and checksum preferences live in
   `%APPDATA%\NullZip\settings.json`.
 - The default benchmark generates its own synthetic data locally and always deletes
   its temp folder.
-- Shell integration and installer data live in per-user locations
-  (`HKCU\Software\Classes`, `%LOCALAPPDATA%\Programs\NullZip`).
+- Shell integration, installer data, update cache, and logs live in per-user locations
+  (`HKCU\Software\Classes`, `%LOCALAPPDATA%\Programs\NullZip`, `%LOCALAPPDATA%\NullZip`).
 
 ---
 
@@ -485,6 +518,9 @@ The xUnit suite in `tests\NullZip.Tests` covers:
 - Privacy/launch argument parsing, shell integration command templates, context-menu
   naming and attachment/mailto helpers, installer behavior, CLI parsing/help/exit
   codes/JSON output, and benchmark execution.
+- GitHub release parsing, version comparison, trusted download URL checks, installer
+  SHA-256/PE architecture validation, silent update arguments, and startup window
+  sizing across 1366x768, 125%/150% high-DPI, and large displays.
 
 ---
 
@@ -494,7 +530,7 @@ The xUnit suite in `tests\NullZip.Tests` covers:
 src/
   NullZip.Core/       Engines, formats, built-in 7z engine, checksums, Power Draw planner/runtime,
                       benchmark runner, CLI parser/runner, shell integration definitions, worker protocol
-  NullZip.App/        WPF UI (hand-written MVVM, themes, controls, views, view models, tray, taskbar, dialogs)
+  NullZip.App/        WPF UI (hand-written MVVM, themes, controls, views, view models, tray, taskbar, dialogs, updater)
   NullZip.Worker/     Out-of-process archive worker (JSON-lines events; hosted by Job Objects)
   NullZip.Cli/        Self-contained console front end over NullZip.Core
   NullZip.Sfx/        Self-extracting archive stub runtime (NullZipSfx)

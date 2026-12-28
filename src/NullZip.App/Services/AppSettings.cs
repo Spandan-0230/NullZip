@@ -17,6 +17,7 @@ public sealed class AppSettings
     public bool OverwriteExisting { get; set; } = true;
     public bool ToastsEnabled { get; set; } = true;
     public bool MinimizeToTray { get; set; }
+    public bool AutomaticUpdates { get; set; } = true;
     public List<string> Favorites { get; set; } = [];
     public List<string> RecentArchives { get; set; } = [];
     public List<string> RecentLocations { get; set; } = [];

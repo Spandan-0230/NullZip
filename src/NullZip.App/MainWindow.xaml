@@ -11,7 +11,7 @@
         Title="NullZip"
         Icon="Assets/nullzip.ico"
         Width="1260" Height="820"
-        MinWidth="1060" MinHeight="700"
+        MinWidth="900" MinHeight="540"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
         Background="#000000"

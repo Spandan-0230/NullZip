@@ -18,6 +18,7 @@ public sealed class InstallOptions
     public bool AssociateArchives { get; set; } = true;
     public bool LaunchAfterInstall { get; set; } = true;
     public bool Silent { get; set; }
+    public int? WaitForProcessId { get; set; }
 }
 
 public sealed record ParsedInstallArguments(InstallOptions Options, bool SilentRequested, string? Error);
@@ -81,9 +82,43 @@ public static class InstallerEngine
             {
                 options.CreateContextMenus = false;
             }
+            else if (lower == "--context-menus")
+            {
+                options.CreateContextMenus = true;
+            }
             else if (lower == "--no-associations")
             {
                 options.AssociateArchives = false;
+            }
+            else if (lower == "--associations")
+            {
+                options.AssociateArchives = true;
+            }
+            else if (lower == "--wait-for-pid")
+            {
+                if (i + 1 >= args.Count)
+                {
+                    error = "Missing process id after --wait-for-pid.";
+                    break;
+                }
+
+                if (!int.TryParse(args[++i], out var pid) || pid <= 0)
+                {
+                    error = "Invalid process id after --wait-for-pid.";
+                    break;
+                }
+
+                options.WaitForProcessId = pid;
+            }
+            else if (lower.StartsWith("--wait-for-pid=", StringComparison.Ordinal))
+            {
+                if (!int.TryParse(arg[15..], out var pid) || pid <= 0)
+                {
+                    error = "Invalid process id after --wait-for-pid.";
+                    break;
+                }
+
+                options.WaitForProcessId = pid;
             }
             else if (lower == "--dir")
             {
@@ -138,6 +173,11 @@ public static class InstallerEngine
 
         try
         {
+            if (options.WaitForProcessId is > 0)
+            {
+                WaitForProcessExit(options.WaitForProcessId.Value, TimeSpan.FromSeconds(30));
+            }
+
             progress?.Report("Checking for running NullZip windows…");
             var running = Process.GetProcessesByName(InstallLayout.AppName);
             try
@@ -270,6 +310,37 @@ public static class InstallerEngine
     }
 
     public static string GetDefaultDirectory() => new InstallOptions().InstallDirectory;
+
+    private static void WaitForProcessExit(int processId, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            try
+            {
+                using var process = Process.GetProcessById(processId);
+                if (process.HasExited)
+                {
+                    return;
+                }
+
+                if (!string.Equals(process.ProcessName, InstallLayout.AppName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+            }
+            catch (ArgumentException)
+            {
+                return;
+            }
+            catch (InvalidOperationException)
+            {
+                return;
+            }
+
+            Thread.Sleep(100);
+        }
+    }
 
     private static string ValidateInstallDirectory(string raw)
     {
