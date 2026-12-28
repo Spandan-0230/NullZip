@@ -108,7 +108,7 @@ public sealed class AppUpdater : ObservableObject, IDisposable
 
     public void OnAutomaticSettingChanged()
     {
-        if (_disposed)
+        if (_disposed || _installing)
         {
             return;
         }
@@ -127,7 +127,15 @@ public sealed class AppUpdater : ObservableObject, IDisposable
             {
                 _operationCts?.Cancel();
             }
-            else if (_state is UpdateState.Idle or UpdateState.UpToDate or UpdateState.Available or UpdateState.Failed)
+            else if (_state is UpdateState.ReadyToInstall or UpdateState.Available)
+            {
+                // Turning automatic updates off cancels a queued automatic install; the cached
+                // installer is discarded on the next launch.
+                _pendingRelease = null;
+                _downloadedInstallerPath = null;
+                ResetStatus();
+            }
+            else if (_state is UpdateState.Idle or UpdateState.UpToDate or UpdateState.Failed)
             {
                 ResetStatus();
             }
@@ -417,8 +425,8 @@ public sealed class AppUpdater : ObservableObject, IDisposable
 
         try
         {
-            // Give the toast a moment to paint before the window closes.
-            await Task.Delay(600);
+            // Give the toast a moment to paint before the window closes and reappears.
+            await Task.Delay(900);
             if (HasRunningOrQueuedJobs())
             {
                 _installing = false;
