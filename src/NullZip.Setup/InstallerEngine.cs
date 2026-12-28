@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
@@ -176,23 +177,20 @@ public static class InstallerEngine
             if (options.WaitForProcessId is > 0)
             {
                 WaitForProcessExit(options.WaitForProcessId.Value, TimeSpan.FromSeconds(30));
+
+                // The old app may still be tearing down when the wait finishes. Give the process
+                // list a short grace period to catch up before treating NullZip as still running.
+                var graceDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+                while (HasRunningInstances() && DateTime.UtcNow < graceDeadline)
+                {
+                    Thread.Sleep(150);
+                }
             }
 
             progress?.Report("Checking for running NullZip windows…");
-            var running = Process.GetProcessesByName(InstallLayout.AppName);
-            try
+            if (HasRunningInstances())
             {
-                if (running.Length > 0)
-                {
-                    return new InstallResult(false, "NullZip is running. Close it, then run setup again.");
-                }
-            }
-            finally
-            {
-                foreach (var process in running)
-                {
-                    process.Dispose();
-                }
+                return new InstallResult(false, "NullZip is running. Close it, then run setup again.");
             }
 
             progress?.Report("Unpacking NullZip…");
@@ -311,14 +309,31 @@ public static class InstallerEngine
 
     public static string GetDefaultDirectory() => new InstallOptions().InstallDirectory;
 
+    private static bool HasRunningInstances()
+    {
+        var running = Process.GetProcessesByName(InstallLayout.AppName);
+        try
+        {
+            return running.Length > 0;
+        }
+        finally
+        {
+            foreach (var process in running)
+            {
+                process.Dispose();
+            }
+        }
+    }
+
     private static void WaitForProcessExit(int processId, TimeSpan timeout)
     {
         var deadline = DateTime.UtcNow + timeout;
         while (DateTime.UtcNow < deadline)
         {
+            Process? process = null;
             try
             {
-                using var process = Process.GetProcessById(processId);
+                process = Process.GetProcessById(processId);
                 if (process.HasExited)
                 {
                     return;
@@ -335,7 +350,15 @@ public static class InstallerEngine
             }
             catch (InvalidOperationException)
             {
-                return;
+                // The process is mid-shutdown; keep polling until it is gone.
+            }
+            catch (Win32Exception)
+            {
+                // Transient while the process is terminating.
+            }
+            finally
+            {
+                process?.Dispose();
             }
 
             Thread.Sleep(100);
