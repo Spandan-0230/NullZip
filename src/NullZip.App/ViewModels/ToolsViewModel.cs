@@ -503,6 +503,68 @@ public sealed class ToolsViewModel : ObservableObject
         RaiseFileState();
     }
 
+    /// <summary>
+    /// Replaces the file list with the Explorer selection, selects the requested checksum
+    /// algorithm (or every algorithm for "all"), and starts computing right away. The user's
+    /// persisted algorithm selection is left untouched.
+    /// </summary>
+    public async Task<bool> RunFromShellAsync(IReadOnlyList<string> paths, string? algorithmId)
+    {
+        if (paths.Count == 0)
+        {
+            return false;
+        }
+
+        if (IsRunning)
+        {
+            _main.ShowToast("Checksum tool is busy", "Wait for the current run to finish or cancel it, then try again.", "IconInfo");
+            return false;
+        }
+
+        Files.Clear();
+        _pathSet.Clear();
+        Notice = string.Empty;
+        ExpectedHash = string.Empty;
+        ClearResults();
+        UpdateFileSummary();
+        RaiseFileState();
+
+        AddPaths(paths);
+        if (!HasFiles)
+        {
+            return false;
+        }
+
+        var selectAll = string.Equals(algorithmId, "all", StringComparison.OrdinalIgnoreCase);
+        var wanted = selectAll ? null : ChecksumCatalog.Find(algorithmId) ?? ChecksumCatalog.Find("sha256");
+        _suppressAlgorithmSave = true;
+        try
+        {
+            foreach (var option in Algorithms)
+            {
+                option.IsSelected = selectAll || (wanted is not null && option.Definition.Algorithm == wanted.Algorithm);
+            }
+        }
+        finally
+        {
+            _suppressAlgorithmSave = false;
+        }
+
+        if (!IsRunning && Results.Count > 0)
+        {
+            ClearResults();
+        }
+        RaiseAlgorithmState();
+
+        if (!CanCompute)
+        {
+            return false;
+        }
+
+        await ComputeAsync();
+        return true;
+    }
+
     private bool TryAddFile(string fullPath)
     {
         if (!_pathSet.Add(fullPath))

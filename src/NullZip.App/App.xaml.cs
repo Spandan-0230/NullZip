@@ -44,8 +44,10 @@ public partial class App : Application
 
         SingleInstance.StartListening(args => Dispatcher.BeginInvoke(() =>
         {
-            _viewModel?.HandleCommandLineArgs(args);
+            // Make the window visible and active before routing so Power Draw and password
+            // prompts from Explorer quick actions have a visible owner.
             (MainWindow as MainWindow)?.ShowFromTray();
+            _viewModel?.HandleCommandLineArgs(args);
         }));
 
         var window = new MainWindow { DataContext = _viewModel };

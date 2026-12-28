@@ -32,6 +32,11 @@ public sealed record InstallResult(bool Success, string Message, string? Install
 public static class InstallerEngine
 {
     private const string PayloadResourceName = "NullZip.Setup.payload.zip";
+    private const uint MoveFileDelayUntilReboot = 0x00000004;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool MoveFileExW(string existingFileName, string? newFileName, uint flags);
 
     public static string Version =>
         typeof(InstallerEngine).Assembly.GetName().Version?.ToString(3) ?? "0.1.0";
@@ -164,10 +169,23 @@ public static class InstallerEngine
                 return new InstallResult(false, "The installer payload is incomplete (NullZip.exe was not found).");
             }
 
+            if (!File.Exists(ShellDefinitions.ShellExtensionPath(extractedExe)))
+            {
+                return new InstallResult(false, "The installer payload is incomplete (NullZip.Shell.dll was not found).");
+            }
+
             progress?.Report("Copying files…");
             if (Directory.Exists(target) && File.Exists(installedExe))
             {
-                Directory.Delete(target, recursive: true);
+                try
+                {
+                    Directory.Delete(target, recursive: true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Explorer may still have the previous NullZip.Shell.dll loaded. Copy over the
+                    // existing folder; CopyFileIntoInstall handles the locked shell handler below.
+                }
             }
 
             Directory.CreateDirectory(target);
@@ -176,6 +194,11 @@ public static class InstallerEngine
             if (!File.Exists(installedExe))
             {
                 return new InstallResult(false, "NullZip.exe could not be copied to the install folder.");
+            }
+
+            if (!File.Exists(ShellDefinitions.ShellExtensionPath(installedExe)))
+            {
+                return new InstallResult(false, "NullZip.Shell.dll could not be copied to the install folder.");
             }
 
             progress?.Report("Updating Explorer integration…");
@@ -195,6 +218,7 @@ public static class InstallerEngine
             }
 
             progress?.Report("NullZip is installed.");
+            CleanupParkedFiles();
             return new InstallResult(true, "NullZip is installed for this Windows account.", installedExe);
         }
         catch (Exception ex)
@@ -203,6 +227,7 @@ public static class InstallerEngine
         }
         finally
         {
+            CleanupParkedFiles();
             try
             {
                 if (Directory.Exists(tempDir))
@@ -215,6 +240,33 @@ public static class InstallerEngine
                 // Temporary files are cleaned up by Windows eventually.
             }
         }
+    }
+
+    private static void CleanupParkedFiles()
+    {
+        foreach (var parked in parkedFilesToCleanup)
+        {
+            try
+            {
+                if (File.Exists(parked))
+                {
+                    File.Delete(parked);
+                }
+            }
+            catch
+            {
+                try
+                {
+                    MoveFileExW(parked, null, MoveFileDelayUntilReboot);
+                }
+                catch
+                {
+                    // Explorer releases the old mapping when it exits; a stale .old file is harmless.
+                }
+            }
+        }
+
+        parkedFilesToCleanup.Clear();
     }
 
     public static string GetDefaultDirectory() => new InstallOptions().InstallDirectory;
@@ -260,6 +312,8 @@ public static class InstallerEngine
         return full;
     }
 
+    private static readonly List<string> parkedFilesToCleanup = new();
+
     private static void CopyDirectory(string source, string destination)
     {
         foreach (var directory in Directory.EnumerateDirectories(source, "*", SearchOption.AllDirectories))
@@ -270,9 +324,60 @@ public static class InstallerEngine
         foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
         {
             var target = Path.Combine(destination, Path.GetRelativePath(source, file));
-            File.Copy(file, target, overwrite: true);
+            CopyFileIntoInstall(file, target);
         }
     }
+
+    private static void CopyFileIntoInstall(string source, string target)
+    {
+        try
+        {
+            File.Copy(source, target, overwrite: true);
+        }
+        catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) &&
+                                   File.Exists(target) &&
+                                   IsShellExtensionFile(source))
+        {
+            // A loaded Explorer shell-extension DLL can be renamed even while another process has
+            // it mapped. Park the old copy outside the install folder when possible, place the new
+            // one at the expected path, then delete the parked file now or on the next reboot.
+            var tempParked = Path.Combine(Path.GetTempPath(), $"NullZip.Shell.{Guid.NewGuid():N}.old.dll");
+            string parked;
+            try
+            {
+                File.Move(target, tempParked);
+                parked = tempParked;
+            }
+            catch
+            {
+                parked = target + ".old-" + Guid.NewGuid().ToString("N")[..8];
+                File.Move(target, parked);
+            }
+
+            try
+            {
+                File.Copy(source, target, overwrite: false);
+            }
+            catch
+            {
+                try
+                {
+                    File.Move(parked, target, overwrite: true);
+                }
+                catch
+                {
+                    // Best effort rollback.
+                }
+
+                throw;
+            }
+
+            parkedFilesToCleanup.Add(parked);
+        }
+    }
+
+    private static bool IsShellExtensionFile(string path) =>
+        string.Equals(Path.GetFileName(path), ShellDefinitions.ShellExtensionFileName, StringComparison.OrdinalIgnoreCase);
 
     private static void RunMaintenance(string installedExe, string flag)
     {
@@ -414,7 +519,7 @@ public static class InstallerEngine
     {
         UnauthorizedAccessException => "Windows denied access to that folder. Choose a folder under your user profile.",
         IOException io when io.Message.Contains("being used", StringComparison.OrdinalIgnoreCase)
-            => "A file in the install folder is in use. Close NullZip and try again.",
+            => "A file in the install folder is in use. Close NullZip or restart Windows Explorer, then try again.",
         IOException => "Setup could not write the application files. Close NullZip and try again.",
         _ => "Setup could not finish: " + ex.Message
     };

@@ -444,11 +444,41 @@ public sealed class BrowseViewModel : ObservableObject
         }
     }
 
-    private async Task ExtractAsync(bool all)
+    /// <summary>
+    /// Extracts every entry into a chosen destination without showing the folder picker.
+    /// Used by the Explorer "Extract Here" and "Extract to" actions. Returns false when the
+    /// archive is not loaded, its password prompt was cancelled, or Power Draw was dismissed.
+    /// </summary>
+    public bool QueueExtractAllTo(string archivePath, string destination)
+    {
+        if (_inspection is null || _archivePath is null || !IsArchiveLoaded || string.IsNullOrWhiteSpace(destination))
+        {
+            return false;
+        }
+
+        string requestedPath;
+        try
+        {
+            requestedPath = Path.GetFullPath(archivePath);
+        }
+        catch
+        {
+            return false;
+        }
+
+        if (!string.Equals(requestedPath, _archivePath, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return QueueExtract(destination, selectedKeys: null);
+    }
+
+    private Task ExtractAsync(bool all)
     {
         if (_inspection is null || _archivePath is null)
         {
-            return;
+            return Task.CompletedTask;
         }
 
         List<string>? selectedKeys = null;
@@ -457,7 +487,7 @@ public sealed class BrowseViewModel : ObservableObject
             selectedKeys = _selectedRows.Select(r => r.Key).ToList();
             if (selectedKeys.Count == 0)
             {
-                return;
+                return Task.CompletedTask;
             }
         }
 
@@ -465,13 +495,26 @@ public sealed class BrowseViewModel : ObservableObject
         var destination = DialogHelpers.PickFolder("Choose where to extract", initial);
         if (destination is null)
         {
-            return;
+            return Task.CompletedTask;
         }
 
-        var scope = all ? "All entries" : $"{selectedKeys!.Count} selected {(selectedKeys.Count == 1 ? "item" : "items")}";
+        QueueExtract(destination, selectedKeys);
+        return Task.CompletedTask;
+    }
+
+    private bool QueueExtract(string destination, List<string>? selectedKeys)
+    {
+        if (_inspection is null || _archivePath is null)
+        {
+            return false;
+        }
+
+        var scope = selectedKeys is null
+            ? "All entries"
+            : $"{selectedKeys.Count} selected {(selectedKeys.Count == 1 ? "item" : "items")}";
         if (!EnsurePassword())
         {
-            return;
+            return false;
         }
 
         var mode = PowerDrawDialog.Prompt(
@@ -482,7 +525,7 @@ public sealed class BrowseViewModel : ObservableObject
             AppServices.Settings);
         if (mode is null)
         {
-            return;
+            return false;
         }
 
         var settings = AppServices.Settings;
@@ -504,6 +547,7 @@ public sealed class BrowseViewModel : ObservableObject
         AppServices.SaveSettings();
         _main.ShowToast("Extraction queued", $"{ArchiveName} · {mode.Value}", "IconExtract");
         _main.Navigate(NavPage.Queue);
+        return true;
     }
 
     private async Task TestAsync()

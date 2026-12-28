@@ -23,6 +23,15 @@ $sfxProject = Join-Path $root 'src\NullZip.Sfx\NullZip.Sfx.csproj'
 $cliProject = Join-Path $root 'src\NullZip.Cli\NullZip.Cli.csproj'
 $sfxRoot = Join-Path $artifacts 'sfx'
 $cliRoot = Join-Path $artifacts 'cli'
+$shellRoot = Join-Path $artifacts 'shell'
+
+Write-Host "Building native Explorer context-menu handler..."
+$shellScript = Join-Path $PSScriptRoot 'build-shell.ps1'
+if (-not (Test-Path $shellScript -PathType Leaf)) {
+    throw "Missing shell-extension build script: $shellScript"
+}
+& $shellScript -Configuration $Configuration -Runtimes $Runtimes -OutputDirectory $shellRoot
+if (-not $?) { throw "Building NullZip.Shell.dll failed." }
 
 foreach ($rid in $Runtimes) {
     $pubDir = Join-Path $publishRoot $rid
@@ -63,6 +72,12 @@ foreach ($rid in $Runtimes) {
     }
     Copy-Item $cliExe (Join-Path $pubDir 'NullZip.Cli.exe') -Force
 
+    $shellDll = Join-Path (Join-Path $shellRoot $rid) 'NullZip.Shell.dll'
+    if (-not (Test-Path $shellDll -PathType Leaf)) {
+        throw "NullZip.Shell.dll was not produced for $rid."
+    }
+    Copy-Item $shellDll (Join-Path $pubDir 'NullZip.Shell.dll') -Force
+
     if (-not (Test-Path (Join-Path $pubDir 'NullZip.exe'))) {
         throw "NullZip.exe is missing from the publish output for $rid."
     }
@@ -74,6 +89,9 @@ foreach ($rid in $Runtimes) {
     }
     if (-not (Test-Path (Join-Path $pubDir 'NullZip.Cli.exe'))) {
         throw "NullZip.Cli.exe is missing from the publish output for $rid."
+    }
+    if (-not (Test-Path (Join-Path $pubDir 'NullZip.Shell.dll'))) {
+        throw "NullZip.Shell.dll is missing from the publish output for $rid."
     }
 
     Write-Host "Packing application payload for $rid..."

@@ -43,6 +43,22 @@
     </PropertyGroup>
     <Copy SourceFiles="$(SfxStubSource)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="Exists('$(SfxStubSource)')" />
   </Target>
+  <Target Name="CopyShellExtension" AfterTargets="Build">
+    <PropertyGroup>
+      <ShellExtensionRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</ShellExtensionRid>
+      <ShellExtensionRid Condition="'$(ShellExtensionRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</ShellExtensionRid>
+      <ShellExtensionSource>$(MSBuildProjectDirectory)\..\..\artifacts\shell\$(ShellExtensionRid)\NullZip.Shell.dll</ShellExtensionSource>
+    </PropertyGroup>
+    <Copy SourceFiles="$(ShellExtensionSource)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="Exists('$(ShellExtensionSource)')" />
+  </Target>
+  <Target Name="CopyShellExtensionOnPublish" AfterTargets="Publish">
+    <PropertyGroup>
+      <ShellExtensionRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</ShellExtensionRid>
+      <ShellExtensionRid Condition="'$(ShellExtensionRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</ShellExtensionRid>
+      <ShellExtensionSource>$(MSBuildProjectDirectory)\..\..\artifacts\shell\$(ShellExtensionRid)\NullZip.Shell.dll</ShellExtensionSource>
+    </PropertyGroup>
+    <Copy SourceFiles="$(ShellExtensionSource)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" Condition="Exists('$(ShellExtensionSource)')" />
+  </Target>
   <Target Name="PublishWorker" AfterTargets="Publish">
     <MSBuild Projects="..\NullZip.Worker\NullZip.Worker.csproj" Targets="Publish" Properties="Configuration=$(Configuration);RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=true;PublishDir=$(PublishDir)worker\" />
   </Target>

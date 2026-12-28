@@ -1,10 +1,12 @@
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using NullZip.App.Infrastructure;
 using NullZip.App.Services;
 using NullZip.App.Views;
+using NullZip.Core.Integration;
 using NullZip.Core.Models;
 using NullZip.Core.Power;
 using NullZip.Core.Worker;
@@ -60,6 +62,7 @@ public sealed class CreateViewModel : ObservableObject
     private bool _encryptHeaders;
     private bool _solid = true;
     private bool _createSfx;
+    private bool _emailAfter;
     private VolumeOption _selectedVolumeOption = VolumeOptionList[0];
 
     public CreateViewModel(MainViewModel main)
@@ -231,6 +234,15 @@ public sealed class CreateViewModel : ObservableObject
             Raise(nameof(OutputHint));
             Validate();
         }
+    }
+
+    /// <summary>
+    /// Opens the default mail client with the finished archive attached once the create job succeeds.
+    /// </summary>
+    public bool EmailAfter
+    {
+        get => _emailAfter;
+        set => Set(ref _emailAfter, value);
     }
 
     public IReadOnlyList<VolumeOption> VolumeOptions => VolumeOptionList;
@@ -479,6 +491,144 @@ public sealed class CreateViewModel : ObservableObject
         Raise(nameof(LevelDescription));
     }
 
+    /// <summary>
+    /// Resets the form to the default create state and prefills the supplied Explorer selection.
+    /// </summary>
+    public void PrepareForShell(IReadOnlyList<string> paths, bool emailAfter)
+    {
+        Sources.Clear();
+        _outputTouched = false;
+        SetOutput(string.Empty, markTouched: false);
+
+        var settings = AppServices.Settings;
+        var format = ArchiveFormatCatalog.Creatable.FirstOrDefault(f =>
+            string.Equals(f.Id, settings.DefaultFormat, StringComparison.OrdinalIgnoreCase))
+            ?? ArchiveFormatCatalog.Creatable[0];
+        if (!ReferenceEquals(_selectedFormat, format))
+        {
+            SelectedFormat = format;
+        }
+
+        Password = string.Empty;
+        EncryptHeaders = false;
+        Solid = true;
+        CreateSfx = false;
+        SelectedVolumeOption = VolumeOptionList[0];
+        CompressionLevel = Math.Clamp(settings.DefaultCompressionLevel, 1, 9);
+        EmailAfter = emailAfter;
+
+        AddSources(paths);
+        if (Sources.Count == 0)
+        {
+            UpdateSuggestedOutput();
+            OnSourcesChanged();
+        }
+        else
+        {
+            // Refresh the summary/validation after the format and output settle on the new sources.
+            Validate();
+            Raise(nameof(EmailAfter));
+        }
+    }
+
+    /// <summary>
+    /// Runs the Explorer "Add to …7z/.zip" quick action: confirms replacement, asks for Power Draw,
+    /// and queues the archive beside the selected item.
+    /// </summary>
+    public void QuickCompressFromShell(IReadOnlyList<string> paths, string formatId, bool emailAfter)
+    {
+        if (paths.Count == 0)
+        {
+            return;
+        }
+
+        var format = Formats.FirstOrDefault(f => string.Equals(f.Id, formatId, StringComparison.OrdinalIgnoreCase));
+        if (format is null)
+        {
+            return;
+        }
+
+        string fullOutput;
+        try
+        {
+            fullOutput = ArchiveNaming.GetQuickArchivePath(paths, format.Id, p => Directory.Exists(p));
+        }
+        catch
+        {
+            return;
+        }
+
+        if (paths.Any(p =>
+                !Directory.Exists(p) &&
+                string.Equals(Path.GetFullPath(p), fullOutput, StringComparison.OrdinalIgnoreCase)))
+        {
+            _main.ShowToast("Archive not created", "The archive would overwrite one of its source files.", "IconInfo");
+            return;
+        }
+
+        if (paths.Any(p => Directory.Exists(p) && IsInsideDirectory(fullOutput, p)))
+        {
+            _main.ShowToast("Archive not created", "The archive can't be saved inside a folder it is archiving.", "IconInfo");
+            return;
+        }
+
+        if (File.Exists(fullOutput))
+        {
+            var owner = Application.Current?.MainWindow;
+            var question = $"\"{Path.GetFileName(fullOutput)}\" already exists in this folder.\n\nReplace it?";
+            var choice = owner is not null && owner.IsVisible
+                ? MessageBox.Show(owner, question, "NullZip", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
+                : MessageBox.Show(question, "NullZip", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+            if (choice != MessageBoxResult.Yes)
+            {
+                return;
+            }
+        }
+
+        var settings = AppServices.Settings;
+        var level = Math.Clamp(settings.DefaultCompressionLevel, 1, 9);
+        var detail = $"{paths.Count} {(paths.Count == 1 ? "source" : "sources")} · {format.Name} · level {level} · {LevelNames[level]}";
+        var jobTitle = $"Create {Path.GetFileName(fullOutput)}";
+        var mode = PowerDrawDialog.Prompt(
+            Application.Current?.MainWindow,
+            jobTitle,
+            detail,
+            JobKind.Create,
+            settings);
+        if (mode is null)
+        {
+            return;
+        }
+
+        var request = new WorkerRequest
+        {
+            Operation = WorkerOperation.Create,
+            Sources = paths.ToList(),
+            OutputPath = fullOutput,
+            FormatId = format.Id,
+            CompressionLevel = level,
+            Solid = true,
+            PowerMode = mode.Value.ToString(),
+            BufferSizeKb = settings.BufferSizeKb,
+            PreserveFileTime = settings.PreserveTimestamps
+        };
+
+        var outputDirectory = Path.GetDirectoryName(fullOutput) ?? string.Empty;
+        var job = AppServices.Jobs.Enqueue(request, jobTitle, outputDirectory, mode.Value);
+        if (emailAfter)
+        {
+            _main.TrackEmailAfterJob(job);
+        }
+
+        settings.RememberRecent(settings.RecentLocations, outputDirectory);
+        AppServices.SaveSettings();
+        _main.ShowToast(
+            "Compression queued",
+            $"{Path.GetFileName(fullOutput)} · {mode.Value}" + (emailAfter ? " · email when done" : string.Empty),
+            "IconArchive");
+        _main.Navigate(NavPage.Queue);
+    }
+
     private void AddFiles()
     {
         var files = DialogHelpers.PickFiles("Add files to archive");
@@ -570,30 +720,13 @@ public sealed class CreateViewModel : ObservableObject
         }
 
         var first = Sources[0];
-        string baseName;
-        string directory;
-        if (Sources.Count == 1)
-        {
-            if (first.IsDirectory)
-            {
-                var trimmed = first.Path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                baseName = Path.GetFileName(trimmed);
-                directory = Path.GetDirectoryName(trimmed) ?? string.Empty;
-            }
-            else
-            {
-                baseName = Path.GetFileNameWithoutExtension(first.Path);
-                directory = Path.GetDirectoryName(first.Path) ?? string.Empty;
-            }
-        }
-        else
-        {
-            baseName = "Archive-" + DateTime.Now.ToString("yyyyMMdd-HHmm");
-            directory = first.IsDirectory
-                ? Path.GetDirectoryName(first.Path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)) ?? string.Empty
-                : Path.GetDirectoryName(first.Path) ?? string.Empty;
-        }
-
+        var firstPath = first.IsDirectory
+            ? first.Path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            : first.Path;
+        var directory = Path.GetDirectoryName(firstPath) ?? string.Empty;
+        var baseName = ArchiveNaming.GetArchiveBaseName(
+            Sources.Select(s => s.Path).ToList(),
+            p => Directory.Exists(p));
         if (string.IsNullOrWhiteSpace(baseName))
         {
             baseName = "Archive";
@@ -738,10 +871,17 @@ public sealed class CreateViewModel : ObservableObject
         };
 
         var outputDirectory = Path.GetDirectoryName(fullOutput) ?? string.Empty;
-        AppServices.Jobs.Enqueue(request, $"Create {Path.GetFileName(fullOutput)}", outputDirectory, mode.Value);
+        var job = AppServices.Jobs.Enqueue(request, $"Create {Path.GetFileName(fullOutput)}", outputDirectory, mode.Value);
+        if (EmailAfter)
+        {
+            _main.TrackEmailAfterJob(job);
+        }
         settings.RememberRecent(settings.RecentLocations, outputDirectory);
         AppServices.SaveSettings();
-        _main.ShowToast("Compression queued", $"{Path.GetFileName(fullOutput)} · {mode.Value}", "IconArchive");
+        _main.ShowToast(
+            "Compression queued",
+            $"{Path.GetFileName(fullOutput)} · {mode.Value}" + (EmailAfter ? " · email when done" : string.Empty),
+            "IconArchive");
         _main.Navigate(NavPage.Queue);
     }
 }

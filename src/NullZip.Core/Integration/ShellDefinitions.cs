@@ -22,6 +22,18 @@ public static class ShellDefinitions
     public const string AssociationsBackupKey = @"Software\NullZip\AssociationsBackup";
     public const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\NullZip";
 
+    /// <summary>CLSID of the in-proc Explorer context-menu handler that builds the NullZip submenu.</summary>
+    public const string ShellExtensionClsid = "{7E3B9C4A-2F8D-4C61-9A57-6D1E0B4F2C83}";
+    public const string ShellExtensionProgId = "NullZip.ExplorerSubmenu";
+    public const string ShellExtensionFileName = "NullZip.Shell.dll";
+    public const string ShellExtensionClsidKey = @"CLSID\" + ShellExtensionClsid;
+    public const string ShellExtensionFileHandlerKey = @"*\shellex\ContextMenuHandlers\NullZip";
+    public const string ShellExtensionFolderHandlerKey = @"Directory\shellex\ContextMenuHandlers\NullZip";
+    public const string ShellExtensionBackgroundHandlerKey = @"Directory\Background\shellex\ContextMenuHandlers\NullZip";
+
+    public static string ShellExtensionPath(string exePath) =>
+        Path.Combine(Path.GetDirectoryName(exePath) ?? string.Empty, ShellExtensionFileName);
+
     /// <summary>Archive-only extensions whose default handler is offered to NullZip.</summary>
     public static readonly IReadOnlyList<string> DefaultAssociationExtensions =
     [

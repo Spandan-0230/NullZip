@@ -9,6 +9,7 @@ using NullZip.App.Infrastructure;
 using NullZip.App.Services;
 using NullZip.App.Views;
 using NullZip.Core.Cli;
+using NullZip.Core.Integration;
 using NullZip.Core.Models;
 
 namespace NullZip.App.ViewModels;
@@ -61,6 +62,7 @@ public sealed class MainViewModel : ObservableObject
 
     private List<PaletteCommand> _allPaletteCommands = [];
     private readonly ICommand _dismissToastCommand;
+    private readonly HashSet<Guid> _emailAfterJobs = [];
 
     public MainViewModel()
     {
@@ -256,14 +258,49 @@ public sealed class MainViewModel : ObservableObject
                 }
                 break;
             }
+            case LaunchAction.ExtractHere:
+            {
+                var path = ResolveExistingPaths(command.Paths).FirstOrDefault(File.Exists);
+                if (path is not null)
+                {
+                    var destination = Path.GetDirectoryName(path) ?? string.Empty;
+                    _ = OpenArchiveAndExtractToAsync(path, destination);
+                }
+                break;
+            }
+            case LaunchAction.ExtractTo:
+            {
+                var path = ResolveExistingPaths(command.Paths).FirstOrDefault(File.Exists);
+                if (path is not null)
+                {
+                    _ = OpenArchiveAndExtractToAsync(path, ArchiveNaming.GetExtractDestinationPath(path));
+                }
+                break;
+            }
+            case LaunchAction.QuickCompress:
+            {
+                var paths = ResolveExistingPaths(command.Paths);
+                if (paths.Count > 0 && !string.IsNullOrWhiteSpace(command.Option))
+                {
+                    Create.QuickCompressFromShell(paths, command.Option, command.EmailAfter);
+                }
+                break;
+            }
+            case LaunchAction.Checksum:
+            {
+                var paths = ResolveExistingPaths(command.Paths);
+                Navigate(NavPage.Tools);
+                if (paths.Count > 0)
+                {
+                    _ = RunChecksumFromShellAsync(paths, command.Option);
+                }
+                break;
+            }
             case LaunchAction.Compress:
             {
                 var paths = ResolveExistingPaths(command.Paths);
                 Navigate(NavPage.Create);
-                if (paths.Count > 0)
-                {
-                    Create.AddSources(paths);
-                }
+                Create.PrepareForShell(paths, command.EmailAfter);
                 break;
             }
             case LaunchAction.Tools:
@@ -331,6 +368,95 @@ public sealed class MainViewModel : ObservableObject
     {
         await OpenArchiveInBrowseAsync(path);
         await Browse.PromptExtractAllAsync();
+    }
+
+    private async Task OpenArchiveAndExtractToAsync(string path, string destination)
+    {
+        await OpenArchiveInBrowseAsync(path);
+        Browse.QueueExtractAllTo(path, destination);
+    }
+
+    /// <summary>Registers a create job so its finished archive opens in the default mail app.</summary>
+    public void TrackEmailAfterJob(JobItem job)
+    {
+        _emailAfterJobs.Add(job.Id);
+    }
+
+    private async Task RunChecksumFromShellAsync(IReadOnlyList<string> paths, string? algorithmId)
+    {
+        try
+        {
+            await Tools.RunFromShellAsync(paths, algorithmId);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ShowToast("Checksum failed", ex.Message, "IconInfo");
+        }
+    }
+
+    private async Task ComposeEmailForJobAsync(JobItem job)
+    {
+        var output = job.OutputPath ?? job.Request.OutputPath;
+        var attachments = EmailComposer.ResolveAttachments(output, job.Request.VolumeSizeBytes > 0);
+        if (attachments.Count == 0)
+        {
+            ShowToast("Email not started", "The finished archive could not be found.", "IconInfo");
+            return;
+        }
+
+        var subject = Path.GetFileName(output) ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(subject))
+        {
+            subject = Path.GetFileName(attachments[0]) ?? string.Empty;
+        }
+
+        var ownerHandle = IntPtr.Zero;
+        if (Application.Current?.MainWindow is { } window)
+        {
+            try
+            {
+                ownerHandle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+            }
+            catch
+            {
+                // The compose dialog still opens without an owner handle.
+            }
+        }
+
+        EmailDraftOutcome outcome;
+        try
+        {
+            outcome = await EmailComposer.ComposeAsync(
+                attachments,
+                subject,
+                ownerHandle,
+                Path.GetDirectoryName(output));
+        }
+        catch
+        {
+            outcome = EmailDraftOutcome.Failed;
+        }
+
+        switch (outcome)
+        {
+            case EmailDraftOutcome.Composed:
+                ShowToast(
+                    "Email draft ready",
+                    attachments.Count == 1
+                        ? subject
+                        : $"{subject} + {attachments.Count - 1} more {(attachments.Count == 2 ? "file" : "files")}",
+                    "IconCheck");
+                break;
+            case EmailDraftOutcome.FallbackOpened:
+                ShowToast(
+                    "Email app opened",
+                    $"Attach {Path.GetFileName(attachments[0])} manually before sending.",
+                    "IconInfo");
+                break;
+            case EmailDraftOutcome.Failed:
+                ShowToast("Email not started", "No email app could be opened.", "IconInfo");
+                break;
+        }
     }
 
     private static List<string> ResolveExistingPaths(IEnumerable<string> rawPaths)
@@ -494,6 +620,7 @@ public sealed class MainViewModel : ObservableObject
 
     private void OnJobFinished(JobItem job)
     {
+        var emailAfter = _emailAfterJobs.Remove(job.Id);
         if (job.Status == JobStatus.Completed)
         {
             ShowToast("Job complete", $"{job.Title} · {job.ProgressSummary}", "IconCheck");
@@ -508,6 +635,10 @@ public sealed class MainViewModel : ObservableObject
         }
 
         TerminalJobState?.Invoke(job.Status);
+        if (emailAfter && job.Status == JobStatus.Completed)
+        {
+            _ = ComposeEmailForJobAsync(job);
+        }
     }
 
     private void OnSettingsChanged()

@@ -7,15 +7,19 @@ using NullZip.Core.Integration;
 namespace NullZip.App.Services;
 
 /// <summary>
-/// Per-user Explorer integration: context-menu verbs, the NullZip.Archive ProgID, and optional
-/// file associations. Everything lives under HKCU so no administrator rights are needed.
-/// Classic registry verbs appear on Windows 10 and in the Windows 11 "Show more options" menu.
+/// Per-user Explorer integration: the cascading NullZip context-menu handler (an in-proc COM
+/// server registered under HKCU\Software\Classes), background and archive verbs, the
+/// NullZip.Archive ProgID, and optional file associations. Everything lives under HKCU so no
+/// administrator rights are needed. Classic registry entries appear on Windows 10 and in the
+/// Windows 11 "Show more options" menu.
 /// </summary>
 public static class ShellIntegration
 {
     private const string NullMarker = "__NULLZIP_NO_DEFAULT__";
     private const int ShcneAssocChanged = 0x08000000;
     private const uint ShcnfIdList = 0x0000;
+    private const string ShellExtensionDisplayName = "NullZip Explorer Context Menu";
+    private const string ShellExtensionProgIdDisplayName = "NullZip Explorer Submenu";
 
     [DllImport("shell32.dll")]
     private static extern void SHChangeNotify(int eventId, uint flags, IntPtr item1, IntPtr item2);
@@ -40,15 +44,28 @@ public static class ShellIntegration
     public static void InstallContextMenus(string? exePath = null)
     {
         var exe = exePath ?? CurrentExePath;
+        var shellDll = ShellDefinitions.ShellExtensionPath(exe);
+        if (!File.Exists(shellDll))
+        {
+            throw new InvalidOperationException(
+                $"The Explorer context-menu handler is missing beside NullZip.exe ({Path.GetFileName(shellDll)}).");
+        }
+
         using var classes = Registry.CurrentUser.CreateSubKey(ShellDefinitions.ClassesRootKey, writable: true)
             ?? throw new InvalidOperationException("The per-user Classes registry key could not be opened.");
 
         WriteProgId(classes, exe);
 
-        WriteVerb(classes, ShellDefinitions.CompressFileVerbKey, "Compress with NullZip", exe,
-            ShellDefinitions.CompressFileCommand(exe), multiSelectModel: "Player");
-        WriteVerb(classes, ShellDefinitions.CompressFolderVerbKey, "Compress with NullZip", exe,
-            ShellDefinitions.CompressFileCommand(exe), multiSelectModel: "Player");
+        // Older builds placed flat "Compress with NullZip" verbs on files and folders. The
+        // cascading submenu replaces them; remove the legacy keys so Explorer has no duplicates.
+        classes.DeleteSubKeyTree(ShellDefinitions.CompressFileVerbKey, throwOnMissingSubKey: false);
+        classes.DeleteSubKeyTree(ShellDefinitions.CompressFolderVerbKey, throwOnMissingSubKey: false);
+
+        WriteComRegistration(classes, shellDll);
+        WriteContextMenuHandler(classes, ShellDefinitions.ShellExtensionFileHandlerKey);
+        WriteContextMenuHandler(classes, ShellDefinitions.ShellExtensionFolderHandlerKey);
+        // The background area keeps its simple verb; a submenu there would compete with "New".
+        classes.DeleteSubKeyTree(ShellDefinitions.ShellExtensionBackgroundHandlerKey, throwOnMissingSubKey: false);
         WriteVerb(classes, ShellDefinitions.CompressBackgroundVerbKey, "Create archive with NullZip", exe,
             ShellDefinitions.CompressBackgroundCommand(exe));
 
@@ -90,6 +107,12 @@ public static class ShellIntegration
                     classes.DeleteSubKeyTree(verb, throwOnMissingSubKey: false);
                 }
 
+                classes.DeleteSubKeyTree(ShellDefinitions.ShellExtensionFileHandlerKey, throwOnMissingSubKey: false);
+                classes.DeleteSubKeyTree(ShellDefinitions.ShellExtensionFolderHandlerKey, throwOnMissingSubKey: false);
+                classes.DeleteSubKeyTree(ShellDefinitions.ShellExtensionBackgroundHandlerKey, throwOnMissingSubKey: false);
+                classes.DeleteSubKeyTree(ShellDefinitions.ShellExtensionClsidKey, throwOnMissingSubKey: false);
+                classes.DeleteSubKeyTree(ShellDefinitions.ShellExtensionProgId, throwOnMissingSubKey: false);
+
                 foreach (var ext in ShellDefinitions.OpenWithExtensions)
                 {
                     var openKey = ShellDefinitions.SystemOpenVerbKey(ext);
@@ -106,6 +129,12 @@ public static class ShellIntegration
                 DeleteKeyIfEmpty(classes, @"*\shell");
                 DeleteKeyIfEmpty(classes, @"Directory\shell");
                 DeleteKeyIfEmpty(classes, @"Directory\Background\shell");
+                DeleteKeyIfEmpty(classes, @"*\shellex\ContextMenuHandlers");
+                DeleteKeyIfEmpty(classes, @"*\shellex");
+                DeleteKeyIfEmpty(classes, @"Directory\shellex\ContextMenuHandlers");
+                DeleteKeyIfEmpty(classes, @"Directory\shellex");
+                DeleteKeyIfEmpty(classes, @"Directory\Background\shellex\ContextMenuHandlers");
+                DeleteKeyIfEmpty(classes, @"Directory\Background\shellex");
 
                 // File associations reuse the ProgID for their Open verb; keep it while they're active.
                 if (HasAssociationMarkers(classes))
@@ -130,14 +159,25 @@ public static class ShellIntegration
         try
         {
             var exe = exePath ?? CurrentExePath;
+            var shellDll = ShellDefinitions.ShellExtensionPath(exe);
+            if (!File.Exists(shellDll))
+            {
+                return false;
+            }
+
             using var classes = Registry.CurrentUser.OpenSubKey(ShellDefinitions.ClassesRootKey);
             if (classes is null)
             {
                 return false;
             }
 
-            if (GetDefault(classes, ShellDefinitions.CompressFileVerbKey + @"\command") != ShellDefinitions.CompressFileCommand(exe) ||
-                GetDefault(classes, ShellDefinitions.CompressFolderVerbKey + @"\command") != ShellDefinitions.CompressFileCommand(exe) ||
+            using var inproc = classes.OpenSubKey(ShellDefinitions.ShellExtensionClsidKey + @"\InprocServer32");
+            if (inproc is null ||
+                !string.Equals(inproc.GetValue(string.Empty) as string, shellDll, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(inproc.GetValue("ThreadingModel") as string, "Apartment", StringComparison.Ordinal) ||
+                GetDefault(classes, ShellDefinitions.ShellExtensionClsidKey) != ShellExtensionDisplayName ||
+                GetDefault(classes, ShellDefinitions.ShellExtensionFileHandlerKey) != ShellDefinitions.ShellExtensionClsid ||
+                GetDefault(classes, ShellDefinitions.ShellExtensionFolderHandlerKey) != ShellDefinitions.ShellExtensionClsid ||
                 GetDefault(classes, ShellDefinitions.CompressBackgroundVerbKey + @"\command") != ShellDefinitions.CompressBackgroundCommand(exe) ||
                 GetDefault(classes, ShellDefinitions.ProgId + @"\shell\open\command") != ShellDefinitions.OpenCommand(exe) ||
                 GetDefault(classes, ShellDefinitions.ProgId + @"\shell\" + ShellDefinitions.ExtractVerbName + @"\command") != ShellDefinitions.ExtractCommand(exe))
@@ -385,6 +425,30 @@ public static class ShellIntegration
         }
     }
 
+    private static void WriteComRegistration(RegistryKey classes, string shellDll)
+    {
+        using var clsid = classes.CreateSubKey(ShellDefinitions.ShellExtensionClsidKey, writable: true)
+            ?? throw new InvalidOperationException("The Explorer context-menu CLSID key could not be created.");
+        clsid.SetValue(string.Empty, ShellExtensionDisplayName, RegistryValueKind.String);
+
+        using (var inproc = clsid.CreateSubKey("InprocServer32", writable: true))
+        {
+            inproc?.SetValue(string.Empty, shellDll, RegistryValueKind.String);
+            inproc?.SetValue("ThreadingModel", "Apartment", RegistryValueKind.String);
+        }
+
+        using var progId = classes.CreateSubKey(ShellDefinitions.ShellExtensionProgId, writable: true);
+        progId?.SetValue(string.Empty, ShellExtensionProgIdDisplayName, RegistryValueKind.String);
+        using var progIdClsid = progId?.CreateSubKey("CLSID", writable: true);
+        progIdClsid?.SetValue(string.Empty, ShellDefinitions.ShellExtensionClsid, RegistryValueKind.String);
+    }
+
+    private static void WriteContextMenuHandler(RegistryKey classes, string handlerKey)
+    {
+        using var handler = classes.CreateSubKey(handlerKey, writable: true);
+        handler?.SetValue(string.Empty, ShellDefinitions.ShellExtensionClsid, RegistryValueKind.String);
+    }
+
     private static void WriteVerb(
         RegistryKey classes,
         string verbKey,
@@ -420,8 +484,10 @@ public static class ShellIntegration
     {
         try
         {
-            using var command = classes.OpenSubKey(ShellDefinitions.CompressFileVerbKey + @"\command");
-            return command?.GetValue(string.Empty) is not null;
+            return GetDefault(classes, ShellDefinitions.CompressBackgroundVerbKey + @"\command") is not null ||
+                   GetDefault(classes, ShellDefinitions.ShellExtensionFileHandlerKey) is not null ||
+                   GetDefault(classes, ShellDefinitions.ShellExtensionFolderHandlerKey) is not null ||
+                   GetDefault(classes, ShellDefinitions.CompressFileVerbKey + @"\command") is not null;
         }
         catch
         {

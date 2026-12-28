@@ -34,8 +34,9 @@ network calls.
 - **Safe and resilient** - path traversal protection, atomic `.nzpart` temp files,
   per-job memory limits, pause/resume/cancel, and clear handling of damaged or
   truncated archives.
-- **Windows integration** - tray icon, taskbar progress, notifications, per-user
-  Explorer context menus, and file associations. No administrator rights needed.
+- **Windows integration** - a cascading **NullZip** submenu in Explorer for add,
+  extract, quick 7z/ZIP, email, and CRC SHA actions, plus tray icon, taskbar progress,
+  notifications, and file associations. No administrator rights needed.
 
 ---
 
@@ -228,19 +229,28 @@ rights are required.
 
 - **Installer** (`NullZipSetup-win-x64.exe` / `NullZipSetup-win-arm64.exe`):
   - Installs to `%LOCALAPPDATA%\Programs\NullZip` (customizable).
-  - Bundles the app, worker, SFX stub, and `NullZip.Cli.exe`; the published app is
-    self-contained, so no .NET runtime installation is required.
+  - Bundles the app, worker, SFX stub, `NullZip.Cli.exe`, and the native
+    `NullZip.Shell.dll` context-menu handler; the published app is self-contained, so
+    no .NET runtime installation is required.
   - Creates Start menu shortcut, optional desktop shortcut, and an Apps & features
     entry (`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\NullZip`).
   - Registers Explorer context menus and archive associations through the installed
     app's headless maintenance flags.
-- **Explorer context menus**:
-  - Right-click files or folders: **Compress with NullZip**.
+- **Explorer context menu**:
+  - Right-click one or more files or folders: a cascading **NullZip** submenu with
+    **Add to archive...**, **Compress and email...**, quick **Add to** / **Compress to**
+    entries for 7z and ZIP named after the selection, and a **CRC SHA** submenu for
+    CRC-32, CRC-64, XXH64, BLAKE3, BLAKE2sp, SHA-256, SHA-512, SHA-384, SHA-1, or all
+    algorithms together.
+  - Right-click a recognized archive file (or split volume): the same submenu plus
+    **Open archive**, **Extract files...**, **Extract Here**, and **Extract to
+    "<name>\"**.
+  - Quick compress entries confirm before overwriting an existing archive. Checksum
+    actions open the Checksum Toolkit and stay prompt-free; every action that creates
+    or extracts an archive still shows the Power Draw prompt first.
   - Right-click folder background: **Create archive with NullZip**.
-  - Right-click archive files: **Open with NullZip** and **Extract with NullZip**.
-    Extract opens the destination folder and the Power Draw prompt instead of
-    unpacking silently.
-  - On Windows 11 these entries appear under **Show more options**.
+  - Archive files also keep **Open with NullZip** and **Extract with NullZip**.
+  - On Windows 11 these classic entries appear under **Show more options**.
 - **Tray, taskbar, notifications**:
   - Optional minimize-to-tray; the tray icon restores the window and offers quick
     actions while jobs keep running.
@@ -418,6 +428,10 @@ Run `NullZip.Cli help <command>` for full option details. Highlights:
 - For the x64 SFX stub, NativeAOT requires MSVC C++ build tools and the Windows SDK.
   When ARM64 NativeAOT tools are not installed, the ARM64 SFX stub is built as a
   trimmed, compressed self-contained single file instead.
+- Zig 0.13 or newer, MSVC `link.exe` (Visual Studio Build Tools with the C++ workload),
+  and the Windows 10/11 SDK UM import libraries to build the native
+  `NullZip.Shell.dll` Explorer handler (x64 and ARM64). Set `NULLZIP_ZIG` or pass
+  `-ZigPath` / `-LinkPath` to `tools\build-shell.ps1` if the tools are not on `PATH`.
 - PowerShell 5.1 or later for the installer script.
 
 ### Commands
@@ -429,7 +443,10 @@ dotnet build NullZip.slnx -v q
 # Run the test suite
 dotnet test tests\NullZip.Tests\NullZip.Tests.csproj -v q
 
-# Build publish outputs and both installers
+# Build the native Explorer handler DLLs (x64 + ARM64)
+powershell -ExecutionPolicy Bypass -File tools\build-shell.ps1
+
+# Build publish outputs and both installers (builds the handler DLLs first)
 powershell -ExecutionPolicy Bypass -File tools\build-installer.ps1
 ```
 
@@ -439,13 +456,15 @@ powershell -ExecutionPolicy Bypass -File tools\build-installer.ps1
 | --- | --- |
 | x64 installer | `artifacts\dist\NullZipSetup-win-x64.exe` |
 | ARM64 installer | `artifacts\dist\NullZipSetup-win-arm64.exe` |
-| Published app (+ `worker\`, `NullZipSfx.exe`, `NullZip.Cli.exe`) | `artifacts\publish\win-x64`, `artifacts\publish\win-arm64` |
+| Published app (+ `worker\`, `NullZipSfx.exe`, `NullZip.Cli.exe`, `NullZip.Shell.dll`) | `artifacts\publish\win-x64`, `artifacts\publish\win-arm64` |
 | Standalone CLI | `artifacts\cli\win-x64\NullZip.Cli.exe`, `artifacts\cli\win-arm64\NullZip.Cli.exe` |
 | SFX stubs | `artifacts\sfx\win-x64\NullZipSfx.exe`, `artifacts\sfx\win-arm64\NullZipSfx.exe` |
+| Explorer handler | `artifacts\shell\win-x64\NullZip.Shell.dll`, `artifacts\shell\win-arm64\NullZip.Shell.dll` |
 
-The app project copies the SFX stub matching the target RID from `artifacts\sfx\<rid>`
-when present. The installer script publishes the SFX stub for each RID first and
-verifies that the CLI, worker, and SFX stub are present in the payload.
+The app project copies the SFX stub and shell handler matching the target RID from
+`artifacts\sfx\<rid>` and `artifacts\shell\<rid>` when present. The installer script
+builds the shell handler for each RID first, publishes the SFX stub, and verifies that
+the CLI, worker, SFX stub, and shell handler are present in the payload.
 
 Published outputs are self-contained; the build outputs and installers are
 gitignored.
@@ -463,8 +482,9 @@ The xUnit suite in `tests\NullZip.Tests` covers:
 - Checksum known-answer vectors and streaming multi-hash behavior.
 - Power Draw planning invariants (threads, priority, memory reservation).
 - Worker process protocol, corrupt-archive failure events, and IPC.
-- Privacy/launch argument parsing, shell integration command templates, installer
-  behavior, CLI parsing/help/exit codes/JSON output, and benchmark execution.
+- Privacy/launch argument parsing, shell integration command templates, context-menu
+  naming and attachment/mailto helpers, installer behavior, CLI parsing/help/exit
+  codes/JSON output, and benchmark execution.
 
 ---
 
@@ -479,10 +499,12 @@ src/
   NullZip.Cli/        Self-contained console front end over NullZip.Core
   NullZip.Sfx/        Self-extracting archive stub runtime (NullZipSfx)
   NullZip.Setup/      Per-user WPF installer with embedded application payload
+  NullZip.Shell/      Native C++ Explorer context-menu handler (clean-room COM DLL)
 tests/
   NullZip.Tests/      xUnit test suite and archive interop fixtures
 tools/
-  build-installer.ps1 Publishes app/worker/SFX/CLI for x64 and ARM64 and builds installers
+  build-shell.ps1     Compiles and links NullZip.Shell.dll for x64 and ARM64
+  build-installer.ps1 Publishes app/worker/SFX/CLI/handler for x64 and ARM64 and builds installers
 ```
 
 Key design points:

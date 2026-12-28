@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Windows.Input;
 using NullZip.App.Infrastructure;
 using NullZip.App.Services;
+using NullZip.Core.Integration;
 using NullZip.Core.Models;
 using NullZip.Core.Power;
 
@@ -205,9 +206,14 @@ public sealed class SettingsViewModel : ObservableObject
                     _main.ShowToast("Context menus removed", "Explorer verbs were cleared for this Windows user", "IconCheck");
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                _main.ShowToast("Context menus unchanged", "Windows blocked the registry update", "IconInfo");
+                _main.ShowToast(
+                    "Context menus unchanged",
+                    ex is InvalidOperationException && ex.Message.Contains(ShellDefinitions.ShellExtensionFileName, StringComparison.OrdinalIgnoreCase)
+                        ? $"The Explorer handler is missing beside NullZip.exe. Reinstall NullZip to restore {ShellDefinitions.ShellExtensionFileName}."
+                        : "Windows blocked the registry update",
+                    "IconInfo");
             }
 
             Raise();

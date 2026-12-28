@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using NullZip.App.Views;
 using NullZip.Core.Cli;
@@ -13,6 +14,12 @@ namespace NullZip.App.Services;
 /// </summary>
 public static class Uninstaller
 {
+    private const uint MoveFileDelayUntilReboot = 0x00000004;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool MoveFileExW(string existingFileName, string? newFileName, uint flags);
+
     public static int Run(IReadOnlyList<string> args)
     {
         var silent = LaunchArguments.HasFlag(args, LaunchArguments.SilentFlag);
@@ -149,6 +156,10 @@ public static class Uninstaller
 
         try
         {
+            // Explorer usually keeps NullZip.Shell.dll mapped after its registry registration is
+            // removed. Move it out of the install folder so rmdir can remove the rest.
+            ParkLockedShellExtension(installDir);
+
             var shell = Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe";
             var command = $"/c ping -n 3 127.0.0.1 >nul & rmdir /s /q \"{installDir}\"";
             Process.Start(new ProcessStartInfo(shell, command)
@@ -162,6 +173,55 @@ public static class Uninstaller
         catch
         {
             // The app is still removed from Apps & features and Explorer even if folder cleanup fails.
+        }
+    }
+
+    private static void ParkLockedShellExtension(string installDir)
+    {
+        var shellDll = ShellDefinitions.ShellExtensionPath(InstallLayout.InstalledExePath(installDir));
+        try
+        {
+            if (!File.Exists(shellDll))
+            {
+                return;
+            }
+
+            try
+            {
+                File.Delete(shellDll);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Still loaded by Explorer; a mapped DLL can be renamed or moved away.
+            }
+
+            var parked = Path.Combine(Path.GetTempPath(), $"NullZip.Shell.{Guid.NewGuid():N}.old.dll");
+            try
+            {
+                File.Move(shellDll, parked);
+            }
+            catch
+            {
+                // Temp may be on another volume. Park beside the install folder instead so the
+                // locked DLL can still leave the install folder on the same volume.
+                var parent = Path.GetDirectoryName(installDir) ?? Path.GetTempPath();
+                parked = Path.Combine(parent, $"NullZip.Shell.{Guid.NewGuid():N}.old.dll");
+                File.Move(shellDll, parked);
+            }
+
+            try
+            {
+                File.Delete(parked);
+            }
+            catch
+            {
+                MoveFileExW(parked, null, MoveFileDelayUntilReboot);
+            }
+        }
+        catch
+        {
+            // Folder removal falls back to the delayed rmdir below.
         }
     }
 }

@@ -3,9 +3,9 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using NullZip.Core.Engine;
 using NullZip.Core.Hashing;
+using NullZip.Core.Integration;
 using NullZip.Core.Models;
 using NullZip.Core.Power;
 using NullZip.Core.Worker;
@@ -23,14 +23,6 @@ public sealed class CliRunner
     {
         WriteIndented = true
     };
-
-    private static readonly Regex SplitSevenZipSuffix = new(@"\.7z\.\d{3,}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    private static readonly Regex SplitSfxSuffix = new(@"\.exe\.\d{3,}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    private static readonly string[] CompoundArchiveSuffixes =
-    [
-        ".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst", ".tar.lz",
-        ".tgz", ".tbz2", ".tbz", ".txz", ".tzst"
-    ];
 
     private readonly ArchiveEngine _engine;
 
@@ -573,37 +565,8 @@ public sealed class CliRunner
         }
     }
 
-    public static string DefaultExtractDirectory(string archivePath)
-    {
-        var fileName = Path.GetFileName(archivePath);
-        var stem = fileName;
-        if (SplitSevenZipSuffix.IsMatch(stem))
-        {
-            stem = Regex.Replace(stem, @"\.7z\.\d{3,}$", string.Empty, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        }
-        else if (SplitSfxSuffix.IsMatch(stem))
-        {
-            stem = Regex.Replace(stem, @"\.exe\.\d{3,}$", string.Empty, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        }
-        else
-        {
-            var matchedCompound = CompoundArchiveSuffixes.FirstOrDefault(s => stem.EndsWith(s, StringComparison.OrdinalIgnoreCase));
-            if (matchedCompound is not null)
-            {
-                stem = stem[..^matchedCompound.Length];
-            }
-            else
-            {
-                stem = Path.GetFileNameWithoutExtension(stem);
-            }
-        }
-
-        if (string.IsNullOrWhiteSpace(stem))
-        {
-            stem = "extracted";
-        }
-        return Path.Combine(Environment.CurrentDirectory, stem);
-    }
+    public static string DefaultExtractDirectory(string archivePath) =>
+        Path.Combine(Environment.CurrentDirectory, ArchiveNaming.GetExtractFolderName(archivePath));
 
     private static void WriteFailure(CliInvocation invocation, TextWriter output, TextWriter error, string message)
     {
