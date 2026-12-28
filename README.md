@@ -13,6 +13,16 @@ network feature is the updater, which contacts GitHub Releases and can be turned
 
 ---
 
+## Screenshots
+
+| Home | Create |
+| --- | --- |
+| ![Home](docs/screenshots/01-home.png) | ![Create](docs/screenshots/02-create.png) |
+| **Browse** | **Checksum Toolkit** |
+| ![Browse](docs/screenshots/03-browse.png) | ![Checksum Toolkit](docs/screenshots/04-checksum-toolkit.png) |
+
+---
+
 ## Highlights
 
 - **Power Draw prompt before every archive job** - Eco, Balanced, High, or Unlimited.
