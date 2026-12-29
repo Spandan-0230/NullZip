@@ -1057,6 +1057,47 @@ public sealed class SevenZipTests : IDisposable
     }
 
     [Fact]
+    public void Large_Mixed_7z_File_RoundTrips_Byte_For_Byte()
+    {
+        const int size = 3 * 1024 * 1024;
+        var content = new byte[size];
+        IncompressibleBytes(size / 2).CopyTo(content, 0);
+        // Second half stays zero-filled so the folder exercises both literal and match decoding.
+        var source = Path.Combine(_root, "large-source", "mixed.bin");
+        Directory.CreateDirectory(Path.GetDirectoryName(source)!);
+        File.WriteAllBytes(source, content);
+
+        var archivePath = Path.Combine(_root, "large.7z");
+        var create = Run(new WorkerRequest
+        {
+            Operation = WorkerOperation.Create,
+            Sources = [source],
+            OutputPath = archivePath,
+            FormatId = "7z",
+            CompressionLevel = 1,
+            Solid = true
+        });
+        Assert.True(create.Success);
+
+        var output = Path.Combine(_root, "large-out");
+        var extract = Run(new WorkerRequest
+        {
+            Operation = WorkerOperation.Extract,
+            InputPath = archivePath,
+            OutputPath = output,
+            Overwrite = true
+        });
+        Assert.True(extract.Success);
+        Assert.Equal(1, extract.Entries);
+        var extracted = File.ReadAllBytes(Path.Combine(output, "mixed.bin"));
+        Assert.Equal(content, extracted);
+
+        var test = Run(new WorkerRequest { Operation = WorkerOperation.Test, InputPath = archivePath });
+        Assert.True(test.Success);
+        Assert.Equal(1, test.Entries);
+    }
+
+    [Fact]
     public void SevenZip_Options_RoundTrip_Through_WorkerJson()
     {
         var request = new WorkerRequest

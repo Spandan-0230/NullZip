@@ -91,14 +91,30 @@ public sealed class ArchiveEngine
         var isEncrypted = false;
         var isSolid = session.Archive?.IsSolid ?? false;
 
-        while (session.Reader.MoveToNextEntry())
+        // ZIP listings walk the streaming reader so damaged local headers are still reported.
+        // Other formats with an archive index use the cheap metadata snapshot instead of draining
+        // solid or streaming payloads just to list entries.
+        if (session.Metadata is { } metadata && session.Reader.Type != ArchiveType.Zip)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var entry = session.Reader.Entry;
-            isEncrypted |= entry.IsEncrypted;
-            isSolid |= entry.IsSolid;
-            var entryKey = ResolveEntryKey(session.Reader, entry, fullPath);
-            entries.Add(ToInfo(entry, entryKey));
+            foreach (var item in metadata)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                isEncrypted |= item.IsEncrypted;
+                isSolid |= item.IsSolid;
+                entries.Add(item);
+            }
+        }
+        else
+        {
+            while (session.Reader.MoveToNextEntry())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var entry = session.Reader.Entry;
+                isEncrypted |= entry.IsEncrypted;
+                isSolid |= entry.IsSolid;
+                var entryKey = ResolveEntryKey(session.Reader, entry, fullPath);
+                entries.Add(ToInfo(entry, entryKey));
+            }
         }
 
         EnsureEntriesRead(session, entries.Count);
@@ -167,19 +183,45 @@ public sealed class ArchiveEngine
     {
         var formatId = ArchiveFormatCatalog.IdFromFileName(path);
         var entryName = CompressedStreams.EntryNameFor(path);
+        var info = new FileInfo(path);
+        CompressedStreams.ValidateHeader(path);
+
         long length = 0;
-        using (var decoder = CompressedStreams.OpenDecompression(path))
+        var sizeKnown = CompressedStreams.TryGetUncompressedLength(path, out length);
+        string? warning = null;
+        if (!sizeKnown)
         {
-            var buffer = new byte[256 * 1024];
-            int read;
-            while ((read = decoder.Read(buffer, 0, buffer.Length)) > 0)
+            if (info.Length <= CompressedStreams.FullInspectScanLimitBytes)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                length += read;
+                using var decoder = CompressedStreams.OpenDecompression(path);
+                var buffer = new byte[256 * 1024];
+                long scanned = 0;
+                var exceededLimit = false;
+                int read;
+                while ((read = decoder.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    scanned += read;
+                    if (scanned > CompressedStreams.FullInspectScanLimitBytes)
+                    {
+                        exceededLimit = true;
+                        break;
+                    }
+                }
+
+                if (!exceededLimit)
+                {
+                    length = scanned;
+                    sizeKnown = true;
+                }
+            }
+
+            if (!sizeKnown)
+            {
+                warning = "The uncompressed size isn't available until this stream is extracted.";
             }
         }
 
-        var info = new FileInfo(path);
         return new ArchiveInspection
         {
             ArchivePath = path,
@@ -188,8 +230,21 @@ public sealed class ArchiveEngine
             ArchiveSize = info.Length,
             IsSolid = false,
             IsEncrypted = false,
-            TotalUncompressedSize = length,
-            Entries = [new ArchiveEntryInfo(entryName, false, length, info.Length, info.LastWriteTime, false, false)]
+            TotalUncompressedSize = sizeKnown ? length : 0,
+            SizeKnown = sizeKnown,
+            Warning = warning,
+            Entries =
+            [
+                new ArchiveEntryInfo(
+                    entryName,
+                    false,
+                    sizeKnown ? length : 0,
+                    info.Length,
+                    info.LastWriteTime,
+                    false,
+                    false,
+                    SizeKnown: sizeKnown)
+            ]
         };
     }
 
@@ -324,7 +379,7 @@ public sealed class ArchiveEngine
 
         stopwatch.Stop();
         var finalSize = new FileInfo(outputPath).Length;
-        progress.Complete(fileCount, finalSize);
+        progress.Complete(fileCount, totalBytes, finalSize);
         return new WorkerEvent
         {
             Type = "result",
@@ -409,7 +464,7 @@ public sealed class ArchiveEngine
 
         stopwatch.Stop();
         var finalSize = new FileInfo(outputPath).Length;
-        progress.Complete(fileCount, finalSize);
+        progress.Complete(fileCount, totalBytes, finalSize);
         return new WorkerEvent
         {
             Type = "result",
@@ -591,7 +646,7 @@ public sealed class ArchiveEngine
         }
 
         stopwatch.Stop();
-        progress.Complete(fileCount, finalSize);
+        progress.Complete(fileCount, totalBytes, finalSize);
         var message = $"Created {Path.GetFileName(firstOutputPath)}" +
                       (volumeCount > 1 ? $" · {volumeCount} volumes" : string.Empty);
         return new WorkerEvent
@@ -728,28 +783,27 @@ public sealed class ArchiveEngine
             preferReader = PreferReader(archivePath);
         }
 
-        // Pass 1: read the entry table so progress can be meaningful and cancellation can happen early.
+        // Pass 1: read the entry table when the archive has a cheap index. Streaming formats
+        // (compressed TARs and similar) have no random-access index, so enumerating them once
+        // for totals would decompress the whole archive twice; extract them in one pass instead.
         long totalBytes = 0;
         var totalEntries = 0;
-        var entriesSeen = 0;
         using (var scan = OpenSession(archivePath, options, preferReader))
         {
-            while (scan.Reader.MoveToNextEntry())
+            if (scan.Metadata is { } metadata)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                entriesSeen++;
-                var entry = scan.Reader.Entry;
-                var entryKey = ResolveEntryKey(scan.Reader, entry, archivePath);
-                if (entry.IsDirectory || !IsSelected(entryKey, selection))
+                foreach (var item in metadata)
                 {
-                    continue;
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (item.IsDirectory || !IsSelected(item.Key, selection))
+                    {
+                        continue;
+                    }
+
+                    totalEntries++;
+                    totalBytes += Math.Max(0, item.Size);
                 }
-
-                totalEntries++;
-                totalBytes += Math.Max(0, entry.Size);
             }
-
-            EnsureEntriesRead(scan, entriesSeen);
         }
 
         var stopwatch = Stopwatch.StartNew();
@@ -758,10 +812,12 @@ public sealed class ArchiveEngine
         long bytesWritten = 0;
         var entriesDone = 0;
         var skipped = 0;
+        var entriesSeen = 0;
 
         using var session = OpenSession(archivePath, options, preferReader);
         while (session.Reader.MoveToNextEntry())
         {
+            entriesSeen++;
             pause.WaitIfPaused(cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             var entry = session.Reader.Entry;
@@ -870,8 +926,9 @@ public sealed class ArchiveEngine
             progress.Report(key, bytesDone, entriesDone, bytesWritten, force: true);
         }
 
+        EnsureEntriesRead(session, entriesSeen);
         stopwatch.Stop();
-        progress.Complete(entriesDone, bytesWritten);
+        progress.Complete(entriesDone, bytesDone, bytesWritten);
         var archiveSize = GetArchiveSize(archivePath);
         return new WorkerEvent
         {
@@ -937,8 +994,15 @@ public sealed class ArchiveEngine
             };
         }
 
+        var totalKnown = CompressedStreams.TryGetUncompressedLength(archivePath, out var uncompressedTotal);
         var stopwatch = Stopwatch.StartNew();
-        var progress = new ProgressTracker(onProgress, testOnly ? "Testing" : "Extracting", plan, 1, 0, stopwatch);
+        var progress = new ProgressTracker(
+            onProgress,
+            testOnly ? "Testing" : "Extracting",
+            plan,
+            1,
+            totalKnown ? uncompressedTotal : 0,
+            stopwatch);
         progress.SetFile(entryName, force: true);
         long bytesDone = 0;
         long bytesWritten = 0;
@@ -1001,7 +1065,7 @@ public sealed class ArchiveEngine
         }
 
         stopwatch.Stop();
-        progress.Complete(1, bytesWritten);
+        progress.Complete(1, bytesDone, bytesWritten);
         return new WorkerEvent
         {
             Type = "result",
@@ -1064,7 +1128,7 @@ public sealed class ArchiveEngine
         });
 
         stopwatch.Stop();
-        progress.Complete(result.EntriesDone, result.BytesWritten);
+        progress.Complete(result.EntriesDone, totalBytes, result.BytesWritten);
         var archiveSize = archive.ArchiveSize;
         return new WorkerEvent
         {
@@ -1328,6 +1392,7 @@ public sealed class ArchiveEngine
 
         Exception? archiveError = null;
         bool? indexHasEntries = null;
+        IReadOnlyList<ArchiveEntryInfo>? metadata = null;
         if (!preferReader)
         {
             IArchive? archive = null;
@@ -1335,14 +1400,15 @@ public sealed class ArchiveEngine
             try
             {
                 archive = ArchiveFactory.OpenArchive(path, options);
+                metadata = TrySnapshotEntries(archive, path);
                 reader = archive.ExtractAllEntries();
-                return new ReaderSession(reader, archive);
+                return new ReaderSession(reader, archive, metadata: metadata);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 if (archive is not null)
                 {
-                    indexHasEntries = TryIndexHasEntries(archive);
+                    indexHasEntries = metadata is not null ? metadata.Count > 0 : TryIndexHasEntries(archive);
                 }
                 reader?.Dispose();
                 archive?.Dispose();
@@ -1352,11 +1418,35 @@ public sealed class ArchiveEngine
 
         try
         {
-            return new ReaderSession(ReaderFactory.OpenReader(path, options), null, null, archiveError, indexHasEntries);
+            return new ReaderSession(
+                ReaderFactory.OpenReader(path, options),
+                null,
+                null,
+                archiveError,
+                indexHasEntries,
+                metadata);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             throw archiveError ?? ex;
+        }
+    }
+
+    private static IReadOnlyList<ArchiveEntryInfo>? TrySnapshotEntries(IArchive archive, string archivePath)
+    {
+        try
+        {
+            var entries = new List<ArchiveEntryInfo>();
+            foreach (var entry in archive.Entries)
+            {
+                var key = ResolveEntryKey(archive.Type, entry, archivePath);
+                entries.Add(ToInfo(entry, key));
+            }
+            return entries;
+        }
+        catch
+        {
+            return null;
         }
     }
 
@@ -1452,6 +1542,8 @@ public sealed class ArchiveEngine
         }
 
         public override int Read(byte[] buffer, int offset, int count) => _inner.Read(buffer, offset, count);
+        public override int Read(Span<byte> buffer) => _inner.Read(buffer);
+        public override int ReadByte() => _inner.ReadByte();
 
         public override void Flush()
         {
@@ -1497,6 +1589,13 @@ public sealed class ArchiveEngine
         if (entriesSeen > 0)
         {
             return;
+        }
+
+        if (session.Metadata is { Count: > 0 })
+        {
+            throw new InvalidDataException(
+                "The archive's contents could not be read. The file may be damaged or incomplete.",
+                session.FallbackError);
         }
 
         if (session.IndexHasEntries == true)
@@ -1554,6 +1653,7 @@ public sealed class ArchiveEngine
 
         Exception? archiveError = null;
         bool? indexHasEntries = null;
+        IReadOnlyList<ArchiveEntryInfo>? metadata = null;
         if (!preferReader)
         {
             VolumeStore? store = null;
@@ -1565,8 +1665,13 @@ public sealed class ArchiveEngine
                 store = VolumeStore.Open(firstVolume);
                 stream = store.AsStream();
                 archive = ArchiveFactory.OpenArchive(stream, streamOptions);
+                metadata = TrySnapshotEntries(archive, firstVolume);
                 reader = archive.ExtractAllEntries();
-                var session = new ReaderSession(reader, archive, new CombinedStreamDisposable(stream, store));
+                var session = new ReaderSession(
+                    reader,
+                    archive,
+                    new CombinedStreamDisposable(stream, store),
+                    metadata: metadata);
                 store = null;
                 stream = null;
                 archive = null;
@@ -1577,7 +1682,7 @@ public sealed class ArchiveEngine
             {
                 if (archive is not null)
                 {
-                    indexHasEntries = TryIndexHasEntries(archive);
+                    indexHasEntries = metadata is not null ? metadata.Count > 0 : TryIndexHasEntries(archive);
                 }
                 reader?.Dispose();
                 archive?.Dispose();
@@ -1600,7 +1705,8 @@ public sealed class ArchiveEngine
                 null,
                 new CombinedStreamDisposable(fallbackStream, fallbackStore),
                 archiveError,
-                indexHasEntries);
+                indexHasEntries,
+                metadata);
             fallbackStore = null;
             fallbackStream = null;
             fallbackReader = null;
@@ -1620,10 +1726,13 @@ public sealed class ArchiveEngine
     /// expose an empty key. Fall back to the archive filename without its .gz extension so the
     /// entry stays addressable for listing, selection and extraction.
     /// </summary>
-    private static string ResolveEntryKey(IReader reader, IEntry entry, string archivePath)
+    private static string ResolveEntryKey(IReader reader, IEntry entry, string archivePath) =>
+        ResolveEntryKey(reader.Type, entry, archivePath);
+
+    private static string ResolveEntryKey(ArchiveType archiveType, IEntry entry, string archivePath)
     {
         var key = entry.Key ?? string.Empty;
-        if (key.Length == 0 && reader.Type == ArchiveType.GZip)
+        if (key.Length == 0 && archiveType == ArchiveType.GZip)
         {
             return CompressedStreams.EntryNameFor(archivePath);
         }
@@ -1864,19 +1973,22 @@ public sealed class ArchiveEngine
         public IArchive? Archive { get; }
         public Exception? FallbackError { get; }
         public bool? IndexHasEntries { get; }
+        public IReadOnlyList<ArchiveEntryInfo>? Metadata { get; }
 
         public ReaderSession(
             IReader reader,
             IArchive? archive,
             IDisposable? extra = null,
             Exception? fallbackError = null,
-            bool? indexHasEntries = null)
+            bool? indexHasEntries = null,
+            IReadOnlyList<ArchiveEntryInfo>? metadata = null)
         {
             Reader = reader;
             Archive = archive;
             _extra = extra;
             FallbackError = fallbackError;
             IndexHasEntries = indexHasEntries;
+            Metadata = metadata;
         }
 
         public void Dispose()
@@ -1977,12 +2089,12 @@ public sealed class ArchiveEngine
             }
         }
 
-        public void Complete(int entriesDone, long outputBytes)
+        public void Complete(int entriesDone, long bytesDone, long outputBytes)
         {
             if (_onProgress is null) return;
             lock (_gate)
             {
-                _onProgress(BuildEvent(_currentFile ?? string.Empty, _bytesTotal, entriesDone, outputBytes, final: true));
+                _onProgress(BuildEvent(_currentFile ?? string.Empty, bytesDone, entriesDone, outputBytes, final: true));
             }
         }
 

@@ -21,6 +21,12 @@ public enum CompressedStreamKind
 /// </summary>
 public static class CompressedStreams
 {
+    /// <summary>
+    /// Single-stream files above this size are listed without decoding them when their format
+    /// doesn't record the uncompressed length, so opening a multi-gigabyte stream never looks frozen.
+    /// </summary>
+    internal const long FullInspectScanLimitBytes = 32 * 1024 * 1024;
+
     private static readonly string[] CompoundExtensions =
     [
         ".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst", ".tar.lz",
@@ -112,6 +118,41 @@ public static class CompressedStreams
         _ => null
     };
 
+    /// <summary>Throws when the file is empty or doesn't start with a recognized stream signature.</summary>
+    internal static void ValidateHeader(string path)
+    {
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.SequentialScan);
+        Span<byte> header = stackalloc byte[8];
+        var read = file.Read(header);
+        if (KindFromMagic(header[..read]) is null)
+        {
+            throw new InvalidDataException("The file is empty, damaged, or not a recognized compressed stream.");
+        }
+    }
+
+    /// <summary>
+    /// Returns the uncompressed length when the stream's headers or trailers record it. BZip2 and
+    /// streaming Zstandard frames omit the length; callers can then decode or defer.
+    /// </summary>
+    internal static bool TryGetUncompressedLength(string path, out long length)
+    {
+        length = 0;
+        try
+        {
+            // Unbuffered so walking Zstandard block headers reads only the few bytes it asks for
+            // instead of refilling a block-sized buffer at every frame-seek position.
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1, FileOptions.RandomAccess);
+            Span<byte> header = stackalloc byte[8];
+            var read = file.Read(header);
+            var kind = KindFromMagic(header[..read]);
+            return kind is not null && CompressedStreamMetadata.TryGetUncompressedLength(file, kind.Value, out length);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>Opens a decoder over the file; disposing the returned stream closes the file too.</summary>
     public static Stream OpenDecompression(string path)
     {
@@ -185,6 +226,7 @@ public static class CompressedStreams
 
         public override int Read(byte[] buffer, int offset, int count) => _inner.Read(buffer, offset, count);
         public override int Read(Span<byte> buffer) => _inner.Read(buffer);
+        public override int ReadByte() => _inner.ReadByte();
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
             _inner.ReadAsync(buffer, cancellationToken);
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>

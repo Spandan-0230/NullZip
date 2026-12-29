@@ -310,7 +310,9 @@ public sealed class JobItem : ObservableObject
         _ => string.Empty
     };
 
-    public string PercentText => $"{Math.Clamp(Percent, 0, 100):0}%";
+    public string PercentText => Status == JobStatus.Running && BytesTotal <= 0 && Percent < 99.9
+        ? "…"
+        : $"{Math.Clamp(Percent, 0, 100):0}%";
 
     public string SpeedText => IsActive && Status != JobStatus.Paused
         ? BytesPerSecond > 1 ? $"{FormatSpeed(BytesPerSecond)}/s" : "—"
@@ -322,7 +324,7 @@ public sealed class JobItem : ObservableObject
         : Status switch
         {
             JobStatus.Completed => ElapsedText,
-            JobStatus.Running => "Almost done",
+            JobStatus.Running => BytesTotal > 0 ? "Almost done" : "—",
             _ => "—"
         };
 
@@ -358,6 +360,10 @@ public sealed class JobItem : ObservableObject
             if (BytesTotal > 0)
             {
                 return $"{PowerPlan.FormatBytes(BytesDone)} of {PowerPlan.FormatBytes(BytesTotal)}";
+            }
+            if (BytesDone > 0)
+            {
+                return $"{PowerPlan.FormatBytes(BytesDone)} processed";
             }
 
             return CurrentFile;

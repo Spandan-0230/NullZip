@@ -646,6 +646,64 @@ public sealed class ArchiveEngineTests : IDisposable
         Assert.Equal(result.InputBytes, events[^1].BytesTotal);
     }
 
+    [Fact]
+    public void SingleStream_Extraction_Uses_Recorded_Size_For_Progress()
+    {
+        var fixtures = Path.Combine(AppContext.BaseDirectory, "Fixtures");
+        var xzPath = Path.Combine(fixtures, "sample.txt.xz");
+        var events = new List<WorkerEvent>();
+        using var pause = new PauseController();
+        var result = _engine.Execute(new WorkerRequest
+        {
+            Operation = WorkerOperation.Extract,
+            InputPath = xzPath,
+            OutputPath = Path.Combine(_root, "xz-progress"),
+            Overwrite = true
+        }, ev => events.Add(ev), pause, CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.NotEmpty(events);
+        Assert.All(events, e => Assert.Equal(1600, e.BytesTotal));
+        Assert.Equal(1600, events[^1].BytesDone);
+        Assert.Equal(100, events[^1].Percent, 3);
+    }
+
+    [Fact]
+    public void SingleStream_UnknownSize_Progress_Reports_Processed_Bytes()
+    {
+        var source = Path.Combine(_root, "progress-src.bin");
+        var content = new byte[200_000];
+        new Random(4242).NextBytes(content);
+        File.WriteAllBytes(source, content);
+        var archivePath = Path.Combine(_root, "progress-src.bin.bz2");
+        Assert.True(Run(new WorkerRequest
+        {
+            Operation = WorkerOperation.Create,
+            Sources = [source],
+            OutputPath = archivePath,
+            FormatId = "bz2",
+            CompressionLevel = 1
+        }).Success);
+
+        var events = new List<WorkerEvent>();
+        using var pause = new PauseController();
+        var output = Path.Combine(_root, "bz2-progress");
+        var result = _engine.Execute(new WorkerRequest
+        {
+            Operation = WorkerOperation.Extract,
+            InputPath = archivePath,
+            OutputPath = output,
+            Overwrite = true
+        }, ev => events.Add(ev), pause, CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.Contains(events, e => e.BytesDone > 0 && e.BytesTotal == 0);
+        Assert.Equal(0, events[^1].BytesTotal);
+        Assert.Equal(content.Length, events[^1].BytesDone);
+        Assert.Equal(100, events[^1].Percent, 3);
+        Assert.Equal(content, File.ReadAllBytes(Path.Combine(output, "progress-src.bin")));
+    }
+
     private WorkerEvent Run(WorkerRequest request)
     {
         using var pause = new PauseController();

@@ -589,6 +589,20 @@ internal sealed class SevenZipArchive : IDisposable
             return read;
         }
 
+        public override int ReadByte()
+        {
+            if (_position >= _length)
+            {
+                return -1;
+            }
+            var value = _inner.ReadByte();
+            if (value >= 0)
+            {
+                _position++;
+            }
+            return value;
+        }
+
         public override void Flush() { }
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();

@@ -11,7 +11,8 @@ public sealed record ArchiveEntryInfo(
     DateTime? LastModified,
     bool IsEncrypted,
     bool IsSolid,
-    string? LinkTarget = null)
+    string? LinkTarget = null,
+    bool SizeKnown = true)
 {
     public string Name => Key.TrimEnd('/', '\\').Split('/', '\\').LastOrDefault() ?? Key;
     public string? ParentPath
@@ -34,6 +35,7 @@ public sealed class ArchiveInspection
     public bool IsSolid { get; init; }
     public bool IsEncrypted { get; init; }
     public long TotalUncompressedSize { get; init; }
+    public bool SizeKnown { get; init; } = true;
     public IReadOnlyList<ArchiveEntryInfo> Entries { get; init; } = [];
     public string? Warning { get; init; }
     public int EntryCount => Entries.Count;

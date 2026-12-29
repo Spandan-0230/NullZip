@@ -16,7 +16,10 @@ internal sealed class VolumeStore : IDisposable
     private readonly SafeFileHandle[] _handles;
     private readonly long[] _starts;
     private readonly long[] _lengths;
+    private long _readAtCount;
     private bool _disposed;
+
+    internal long ReadAtCount => Interlocked.Read(ref _readAtCount);
 
     private VolumeStore(string[] paths, SafeFileHandle[] handles, long[] starts, long[] lengths, long totalLength)
     {
@@ -172,6 +175,7 @@ internal sealed class VolumeStore : IDisposable
     public int ReadAt(long offset, Span<byte> buffer)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        Interlocked.Increment(ref _readAtCount);
         if (offset < 0)
         {
             throw new ArgumentOutOfRangeException(nameof(offset));
@@ -261,19 +265,30 @@ internal sealed class VolumeStore : IDisposable
         }
     }
 
-    private sealed class SliceStream : Stream
+    /// <summary>
+    /// Buffered forward reader over a range of the volume chain. Some decoders (notably the
+    /// LZMA range coder) consume their compressed input one byte at a time via ReadByte; without
+    /// a read-ahead buffer every byte would issue a separate random-access read syscall.
+    /// </summary>
+    private abstract class BufferedVolumeStream : Stream
     {
+        private const int BufferSize = 256 * 1024;
         private readonly VolumeStore _store;
         private readonly long _start;
         private readonly long _length;
+        private readonly byte[] _buffer = new byte[BufferSize];
+        private int _bufferPos;
+        private int _bufferLength;
         private long _position;
 
-        public SliceStream(VolumeStore store, long start, long length)
+        protected BufferedVolumeStream(VolumeStore store, long start, long length)
         {
             _store = store;
             _start = start;
             _length = length;
         }
+
+        protected long CurrentPosition => _position;
 
         public override bool CanRead => true;
         public override bool CanSeek => true;
@@ -282,41 +297,95 @@ internal sealed class VolumeStore : IDisposable
         public override long Position
         {
             get => _position;
-            set
-            {
-                if (value < 0 || value > _length) throw new ArgumentOutOfRangeException(nameof(value));
-                _position = value;
-            }
+            set => SetPosition(value);
         }
+
+        protected abstract void SetPosition(long value);
+
+        protected void MoveToPosition(long value)
+        {
+            _position = value;
+            _bufferPos = 0;
+            _bufferLength = 0;
+        }
+
+        protected long TranslateSeek(long offset, SeekOrigin origin) => origin switch
+        {
+            SeekOrigin.Begin => offset,
+            SeekOrigin.Current => _position + offset,
+            SeekOrigin.End => _length + offset,
+            _ => throw new ArgumentOutOfRangeException(nameof(origin))
+        };
 
         public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
 
         public override int Read(Span<byte> buffer)
         {
-            var remaining = _length - _position;
-            if (remaining <= 0 || buffer.Length == 0)
+            if (buffer.Length == 0 || _position >= _length)
             {
                 return 0;
             }
 
+            var remaining = _length - _position;
             var take = (int)Math.Min(buffer.Length, remaining);
-            var read = _store.ReadAt(_start + _position, buffer[..take]);
-            _position += read;
-            return read;
+            var buffered = _bufferLength - _bufferPos;
+            if (buffered > 0)
+            {
+                var serve = Math.Min(buffered, take);
+                _buffer.AsSpan(_bufferPos, serve).CopyTo(buffer);
+                _bufferPos += serve;
+                _position += serve;
+                return serve;
+            }
+
+            if (take >= _buffer.Length)
+            {
+                var read = _store.ReadAt(_start + _position, buffer[..take]);
+                _position += read;
+                return read;
+            }
+
+            FillBuffer();
+            if (_bufferLength == 0)
+            {
+                return 0;
+            }
+
+            var served = Math.Min(_bufferLength, take);
+            _buffer.AsSpan(0, served).CopyTo(buffer);
+            _bufferPos = served;
+            _position += served;
+            return served;
         }
 
-        public override long Seek(long offset, SeekOrigin origin)
+        public override int ReadByte()
         {
-            var target = origin switch
+            if (_position >= _length)
             {
-                SeekOrigin.Begin => offset,
-                SeekOrigin.Current => _position + offset,
-                SeekOrigin.End => _length + offset,
-                _ => throw new ArgumentOutOfRangeException(nameof(origin))
-            };
-            if (target < 0 || target > _length) throw new IOException("Attempted to seek outside the stream.");
-            _position = target;
-            return _position;
+                return -1;
+            }
+
+            if (_bufferPos >= _bufferLength)
+            {
+                FillBuffer();
+                if (_bufferLength == 0)
+                {
+                    return -1;
+                }
+            }
+
+            _position++;
+            return _buffer[_bufferPos++];
+        }
+
+        private void FillBuffer()
+        {
+            _bufferPos = 0;
+            var remaining = _length - _position;
+            var toRead = (int)Math.Min(_buffer.Length, Math.Max(0, remaining));
+            _bufferLength = toRead > 0
+                ? _store.ReadAt(_start + _position, _buffer.AsSpan(0, toRead))
+                : 0;
         }
 
         public override void Flush() { }
@@ -324,57 +393,59 @@ internal sealed class VolumeStore : IDisposable
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
-    private sealed class FullStream : Stream
+    private sealed class SliceStream : BufferedVolumeStream
     {
-        private readonly VolumeStore _store;
-        private long _position;
-
-        public FullStream(VolumeStore store) => _store = store;
-
-        public override bool CanRead => true;
-        public override bool CanSeek => true;
-        public override bool CanWrite => false;
-        public override long Length => _store.Length;
-        public override long Position
+        public SliceStream(VolumeStore store, long start, long length)
+            : base(store, start, length)
         {
-            get => _position;
-            set
-            {
-                if (value < 0) throw new ArgumentOutOfRangeException(nameof(value));
-                _position = value;
-            }
         }
 
-        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
-
-        public override int Read(Span<byte> buffer)
+        protected override void SetPosition(long value)
         {
-            if (_position >= _store.Length || buffer.Length == 0)
+            if (value < 0 || value > Length)
             {
-                return 0;
+                throw new ArgumentOutOfRangeException(nameof(value));
             }
-            var take = (int)Math.Min(buffer.Length, _store.Length - _position);
-            var read = _store.ReadAt(_position, buffer[..take]);
-            _position += read;
-            return read;
+            MoveToPosition(value);
         }
 
         public override long Seek(long offset, SeekOrigin origin)
         {
-            var target = origin switch
+            var target = TranslateSeek(offset, origin);
+            if (target < 0 || target > Length)
             {
-                SeekOrigin.Begin => offset,
-                SeekOrigin.Current => _position + offset,
-                SeekOrigin.End => _store.Length + offset,
-                _ => throw new ArgumentOutOfRangeException(nameof(origin))
-            };
-            if (target < 0) throw new IOException("Attempted to seek before the start of the archive.");
-            _position = target;
-            return _position;
+                throw new IOException("Attempted to seek outside the stream.");
+            }
+            MoveToPosition(target);
+            return CurrentPosition;
+        }
+    }
+
+    private sealed class FullStream : BufferedVolumeStream
+    {
+        public FullStream(VolumeStore store)
+            : base(store, 0, store.Length)
+        {
         }
 
-        public override void Flush() { }
-        public override void SetLength(long value) => throw new NotSupportedException();
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        protected override void SetPosition(long value)
+        {
+            if (value < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(value));
+            }
+            MoveToPosition(value);
+        }
+
+        public override long Seek(long offset, SeekOrigin origin)
+        {
+            var target = TranslateSeek(offset, origin);
+            if (target < 0)
+            {
+                throw new IOException("Attempted to seek before the start of the archive.");
+            }
+            MoveToPosition(target);
+            return CurrentPosition;
+        }
     }
 }

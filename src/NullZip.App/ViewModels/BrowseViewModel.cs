@@ -37,13 +37,13 @@ public sealed class EntryRow
     public long Size => Info.Size;
     public long CompressedSize => Info.CompressedSize;
 
-    public string SizeText => IsDirectory ? "—" : PowerPlan.FormatBytes(Info.Size);
+    public string SizeText => IsDirectory || !Info.SizeKnown ? "—" : PowerPlan.FormatBytes(Info.Size);
     public string CompressedText => IsDirectory || Info.CompressedSize <= 0 ? "—" : PowerPlan.FormatBytes(Info.CompressedSize);
     public string RatioText
     {
         get
         {
-            if (IsDirectory || Info.Size <= 0 || Info.CompressedSize <= 0)
+            if (IsDirectory || !Info.SizeKnown || Info.Size <= 0 || Info.CompressedSize <= 0)
             {
                 return "—";
             }
@@ -150,12 +150,14 @@ public sealed class BrowseViewModel : ObservableObject
     public string ArchiveSizeText => _inspection is null ? string.Empty : PowerPlan.FormatBytes(_inspection.ArchiveSize);
     public string EntryCountText => _inspection is null ? string.Empty : $"{_inspection.EntryCount} {(EntryCount == 1 ? "entry" : "entries")}";
     private int EntryCount => _inspection?.EntryCount ?? 0;
-    public string TotalSizeText => _inspection is null ? string.Empty : PowerPlan.FormatBytes(_inspection.TotalUncompressedSize);
+    public string TotalSizeText => _inspection is null
+        ? string.Empty
+        : _inspection.SizeKnown ? PowerPlan.FormatBytes(_inspection.TotalUncompressedSize) : "—";
     public string RatioText
     {
         get
         {
-            if (_inspection is null || _inspection.TotalUncompressedSize <= 0)
+            if (_inspection is null || !_inspection.SizeKnown || _inspection.TotalUncompressedSize <= 0)
             {
                 return string.Empty;
             }

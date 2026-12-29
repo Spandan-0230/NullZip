@@ -220,6 +220,27 @@ internal sealed class AesCbcDecryptStream : Stream
         return take;
     }
 
+    public override int ReadByte()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_outputProduced >= _outputSize)
+        {
+            return -1;
+        }
+
+        if (_plainPos >= _plainLen)
+        {
+            FillPlain();
+            if (_plainLen <= 0)
+            {
+                return -1;
+            }
+        }
+
+        _outputProduced++;
+        return _plain[_plainPos++];
+    }
+
     private void FillPlain()
     {
         _plainPos = 0;
@@ -344,6 +365,23 @@ internal sealed class AesCbcEncryptStream : Stream
     }
 
     public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+
+    public override void WriteByte(byte value)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_finished)
+        {
+            throw new InvalidOperationException("The AES stream has already been finalized.");
+        }
+
+        _plaintextLength++;
+        _block[_blockCount++] = value;
+        if (_blockCount == 16)
+        {
+            EncryptBlock(_block);
+            _blockCount = 0;
+        }
+    }
 
     public override void Write(ReadOnlySpan<byte> buffer)
     {

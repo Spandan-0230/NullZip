@@ -28,6 +28,20 @@ internal sealed class ProgressReadStream : Stream
         return read;
     }
 
+    public override int Read(Span<byte> buffer)
+    {
+        var read = _inner.Read(buffer);
+        if (read > 0) _onRead(read);
+        return read;
+    }
+
+    public override int ReadByte()
+    {
+        var value = _inner.ReadByte();
+        if (value >= 0) _onRead(1);
+        return value;
+    }
+
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
         var read = await _inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
@@ -81,6 +95,12 @@ internal sealed class CountingWriteStream : Stream
     {
         _inner.Write(buffer);
         _onWrite(buffer.Length);
+    }
+
+    public override void WriteByte(byte value)
+    {
+        _inner.WriteByte(value);
+        _onWrite(1);
     }
 
     public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
