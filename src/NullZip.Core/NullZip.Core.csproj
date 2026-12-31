@@ -3,9 +3,17 @@
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>NullZip.Core</RootNamespace>
     <AssemblyName>NullZip.Core</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="SharpCompress" Version="0.50.12" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Embed both architecture payloads so RID-specific publishes cannot pick the wrong
+         resource. The loader selects the resource matching the current process architecture;
+         App and Worker also place the target-RID DLL beside the binaries as a sidecar. -->
+    <EmbeddedResource Include="Native\win-x64\NullZip.Lzma.dll" LogicalName="NullZip.Core.Native.win-x64.NullZip.Lzma.dll" />
+    <EmbeddedResource Include="Native\win-arm64\NullZip.Lzma.dll" LogicalName="NullZip.Core.Native.win-arm64.NullZip.Lzma.dll" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="NullZip.Tests" />

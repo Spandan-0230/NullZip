@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using NullZip.Core.Engine.Native;
 
 namespace NullZip.Core.Engine.SevenZip;
 
@@ -283,9 +284,49 @@ internal sealed class SevenZipCoder
 
     public bool IsAes => CodecId.Length == 4 && CodecId[0] == 0x06 && CodecId[1] == 0xF1 && CodecId[2] == 0x07 && CodecId[3] == 0x01;
 
-    public bool IsSupported => IsCopy || IsLzma1 || IsLzma2 || IsAes;
+    public bool IsDelta => CodecId.Length == 1 && CodecId[0] == 0x03;
 
-    public string Name => IsCopy ? "Copy" : IsLzma1 ? "LZMA" : IsLzma2 ? "LZMA2" : IsAes ? "AES" : Convert.ToHexString(CodecId);
+    public bool IsBcj => TryGetBcjFilterId(out _);
+
+    public bool IsPostFilter => IsDelta || IsBcj;
+
+    public bool IsSupported => IsCopy || IsLzma1 || IsLzma2 || IsAes || IsDelta || IsBcj;
+
+    public string Name => IsCopy ? "Copy"
+        : IsLzma1 ? "LZMA"
+        : IsLzma2 ? "LZMA2"
+        : IsAes ? "AES"
+        : IsDelta ? "Delta"
+        : IsBcj ? "BCJ"
+        : Convert.ToHexString(CodecId);
+
+    public bool TryGetBcjFilterId(out ulong filterId)
+    {
+        filterId = 0;
+        if (CodecId.Length == 4 && CodecId[0] == 0x03 && CodecId[1] == 0x03)
+        {
+            filterId = (CodecId[2], CodecId[3]) switch
+            {
+                (0x01, 0x03) => NativeLzmaFilter.X86,
+                (0x02, 0x05) => NativeLzmaFilter.PowerPc,
+                (0x04, 0x01) => NativeLzmaFilter.Ia64,
+                (0x05, 0x01) => NativeLzmaFilter.Arm,
+                (0x07, 0x01) => NativeLzmaFilter.ArmThumb,
+                (0x08, 0x05) => NativeLzmaFilter.Sparc,
+                _ => 0
+            };
+        }
+        else if (CodecId.Length == 1)
+        {
+            filterId = CodecId[0] switch
+            {
+                0x0A => NativeLzmaFilter.Arm64,
+                0x0B => NativeLzmaFilter.RiscV,
+                _ => 0
+            };
+        }
+        return filterId != 0;
+    }
 
     public static SevenZipCoder CreateLzma1(byte[] properties)
     {
@@ -416,7 +457,85 @@ internal sealed class SevenZipFolder
             throw new SevenZipUnsupportedFeatureException("The 7z folder is not a simple linear coder chain.");
         }
 
+        ValidateFilterChain(chain);
         return chain;
+    }
+
+    /// <summary>
+    /// Validates coder properties and Delta/BCJ post-filter placement at open time so unsupported
+    /// chains reject the in-house reader before extraction starts and ArchiveEngine can fall back
+    /// to SharpCompress without partial output or reset progress.
+    /// </summary>
+    private static void ValidateFilterChain(IReadOnlyList<SevenZipChainStep> chain)
+    {
+        for (var i = 0; i < chain.Count; i++)
+        {
+            var step = chain[i];
+            var coder = step.Coder;
+            if (step.OutputSize < 0)
+            {
+                throw new InvalidDataException("The 7z coder has a negative output size.");
+            }
+
+            if (coder.IsLzma1 || coder.IsLzma2)
+            {
+                if (!NativeLzmaStream.TryParseRawProperties(
+                        coder.Properties,
+                        coder.IsLzma2,
+                        out var dictionarySize,
+                        out _,
+                        out _,
+                        out _))
+                {
+                    throw new InvalidDataException($"The 7z {coder.Name} coder properties are invalid.");
+                }
+
+                if (dictionarySize < 4096 || dictionarySize > NativeLzma.DictionaryLimit)
+                {
+                    throw new SevenZipUnsupportedFeatureException(
+                        $"The 7z {coder.Name} dictionary size is not supported by the built-in decoder.");
+                }
+
+                var filterCount = 0;
+                while (i + 1 < chain.Count && chain[i + 1].Coder.IsPostFilter)
+                {
+                    i++;
+                    filterCount++;
+                    var filterStep = chain[i];
+                    var filter = filterStep.Coder;
+                    if (filterStep.OutputSize != step.OutputSize)
+                    {
+                        throw new InvalidDataException("The 7z filter coder has a mismatched output size.");
+                    }
+
+                    if (filter.IsDelta)
+                    {
+                        if (filter.Properties is null || filter.Properties.Length != 1)
+                        {
+                            throw new InvalidDataException("The 7z Delta coder properties are invalid.");
+                        }
+                    }
+                    else if (filter.Properties is { Length: > 0 })
+                    {
+                        throw new SevenZipUnsupportedFeatureException($"The 7z coder '{filter.Name}' uses unsupported properties.");
+                    }
+                }
+
+                if (filterCount > NativeLzmaFilter.MaxFilters - 1)
+                {
+                    throw new SevenZipUnsupportedFeatureException("The 7z archive uses a coder chain with too many filters for the built-in engine.");
+                }
+
+                if (filterCount > 0 && NativeLzma.Api is null)
+                {
+                    throw new SevenZipUnsupportedFeatureException("The 7z archive uses a filtered coder chain that requires the native LZMA decoder.");
+                }
+            }
+            else if (coder.IsPostFilter)
+            {
+                throw new SevenZipUnsupportedFeatureException($"The 7z coder '{coder.Name}' is not attached to a supported LZMA coder.");
+            }
+        }
     }
 }
 

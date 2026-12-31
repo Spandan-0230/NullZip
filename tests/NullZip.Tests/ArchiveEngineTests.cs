@@ -391,6 +391,79 @@ public sealed class ArchiveEngineTests : IDisposable
     }
 
     [Fact]
+    public void Compressed_Tar_Xz_And_LZip_Validate_Stream_Tail()
+    {
+        var fixtures = Path.Combine(AppContext.BaseDirectory, "Fixtures");
+        var xzBytes = File.ReadAllBytes(Path.Combine(fixtures, "sample.tar.xz"));
+        var xzTrailing = Path.Combine(_root, "trailing.tar.xz");
+        File.WriteAllBytes(xzTrailing, [.. xzBytes, .. "junk"u8.ToArray()]);
+        var xzTruncated = Path.Combine(_root, "truncated.tar.xz");
+        File.WriteAllBytes(xzTruncated, xzBytes[..(xzBytes.Length - 12)]);
+
+        foreach (var path in new[] { xzTrailing, xzTruncated })
+        {
+            var inspect = Record.Exception(() => _engine.Inspect(path));
+            Assert.NotNull(inspect);
+            Assert.False(string.IsNullOrWhiteSpace(ArchiveErrorFormatter.Describe(inspect!)));
+            var test = Record.Exception(() => Run(new WorkerRequest { Operation = WorkerOperation.Test, InputPath = path }));
+            Assert.NotNull(test);
+            Assert.False(string.IsNullOrWhiteSpace(ArchiveErrorFormatter.Describe(test!)));
+        }
+
+        var source = CreateSampleTree();
+        var lzPath = Path.Combine(_root, "sample.tar.lz");
+        Assert.True(Run(new WorkerRequest
+        {
+            Operation = WorkerOperation.Create,
+            Sources = [source],
+            OutputPath = lzPath,
+            FormatId = "tar.lz",
+            CompressionLevel = 5
+        }).Success);
+        Assert.True(Run(new WorkerRequest { Operation = WorkerOperation.Test, InputPath = lzPath }).Success);
+
+        var lzBytes = File.ReadAllBytes(lzPath);
+        var lzTrailing = Path.Combine(_root, "trailing.tar.lz");
+        File.WriteAllBytes(lzTrailing, [.. lzBytes, .. "junk"u8.ToArray()]);
+        var lzTruncated = Path.Combine(_root, "truncated.tar.lz");
+        File.WriteAllBytes(lzTruncated, lzBytes[..(lzBytes.Length - 8)]);
+
+        foreach (var path in new[] { lzTrailing, lzTruncated })
+        {
+            var inspect = Record.Exception(() => _engine.Inspect(path));
+            Assert.NotNull(inspect);
+            Assert.False(string.IsNullOrWhiteSpace(ArchiveErrorFormatter.Describe(inspect!)));
+            var test = Record.Exception(() => Run(new WorkerRequest { Operation = WorkerOperation.Test, InputPath = path }));
+            Assert.NotNull(test);
+            Assert.False(string.IsNullOrWhiteSpace(ArchiveErrorFormatter.Describe(test!)));
+        }
+    }
+
+    [Theory]
+    [InlineData("corrupt.xz")]
+    [InlineData("trailing_junk.xz")]
+    [InlineData("truncated.xz")]
+    [InlineData("tailjunk.lz")]
+    [InlineData("trunc.lz")]
+    public void Damaged_Single_Stream_Xz_And_LZip_Fixtures_Are_Rejected(string fixtureName)
+    {
+        var fixtures = Path.Combine(AppContext.BaseDirectory, "Fixtures");
+        var path = Path.Combine(fixtures, fixtureName);
+        Assert.NotNull(Record.Exception(() => Run(new WorkerRequest
+        {
+            Operation = WorkerOperation.Test,
+            InputPath = path
+        })));
+        Assert.NotNull(Record.Exception(() => Run(new WorkerRequest
+        {
+            Operation = WorkerOperation.Extract,
+            InputPath = path,
+            OutputPath = Path.Combine(_root, "bad-" + Guid.NewGuid().ToString("N")[..6]),
+            Overwrite = true
+        })));
+    }
+
+    [Fact]
     public void ZeroByte_Zstd_Is_Rejected()
     {
         var archivePath = Path.Combine(_root, "empty.zst");

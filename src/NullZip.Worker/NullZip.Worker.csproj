@@ -10,4 +10,11 @@
   <ItemGroup>
     <ProjectReference Include="..\NullZip.Core\NullZip.Core.csproj" />
   </ItemGroup>
+  <PropertyGroup>
+    <NativeSidecarRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</NativeSidecarRid>
+    <NativeSidecarRid Condition="'$(NativeSidecarRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</NativeSidecarRid>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(NativeSidecarRid)' == 'win-x64' or '$(NativeSidecarRid)' == 'win-arm64'">
+    <None Include="..\NullZip.Core\Native\$(NativeSidecarRid)\NullZip.Lzma.dll" Link="NullZip.Lzma.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

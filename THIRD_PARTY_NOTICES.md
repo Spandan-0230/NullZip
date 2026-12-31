@@ -3,8 +3,8 @@
 NullZip is an independent application. It does not include code, icons, text,
 or other assets from 7-Zip.
 
-NullZip uses the following third-party components. Their licenses apply to
-those components only.
+NullZip uses the following third-party components, including the XZ Utils liblzma
+decoder. Their licenses apply to those components only.
 
 ## SharpCompress
 
@@ -37,6 +37,38 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
+
+## liblzma (XZ Utils)
+
+- Project: https://tukaani.org/xz/ (https://github.com/tukaani-project/xz)
+- Version: 5.8.5
+- License: BSD Zero Clause License (0BSD)
+- Use: bundled native decoder for LZMA, LZMA2, XZ, and LZip streams, supplied as
+  `NullZip.Lzma.dll` for `win-x64` and `win-arm64` in the app, worker, CLI, and SFX
+  runtime, with a managed SharpCompress fallback
+- Source: unmodified upstream liblzma C sources and headers vendored in
+  `src/NullZip.Core/Native/liblzma`; upstream license texts are in `COPYING` and
+  `COPYING.0BSD` in that directory
+- Build: `tools/build-lzma.ps1` compiles the vendored sources with Zig into
+  `src/NullZip.Core/Native/<runtime>/NullZip.Lzma.dll`
+- Provenance: liblzma is an independent upstream component; no liblzma or NullZip
+  archive-engine code is copied from 7-Zip.
+
+### liblzma license text (0BSD)
+
+```text
+Permission to use, copy, modify, and/or distribute this
+software for any purpose with or without fee is hereby granted.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL
+WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL
+THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR
+CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT,
+NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
+CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
 ## Inter

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using NullZip.Core.Engine.Native;
 using NullZip.Core.Power;
 using NullZip.Core.Worker;
 
@@ -198,6 +199,45 @@ public sealed class WorkerProcessTests : IDisposable
         Assert.Empty(Directory.GetFiles(_root, "*.nzpart", SearchOption.AllDirectories));
     }
 
+    [Fact]
+    public async Task Worker_honors_native_lzma_disable_environment()
+    {
+        var fixtures = Path.Combine(AppContext.BaseDirectory, "Fixtures");
+        var largeDictionary = Path.Combine(fixtures, "lzma1_80m_dict.7z");
+        var request = new WorkerRequest
+        {
+            Operation = WorkerOperation.Test,
+            InputPath = largeDictionary,
+            PowerMode = "Unlimited"
+        };
+
+        var native = await RunWorkerAsync(request);
+        Assert.Equal(0, native.ExitCode);
+        var nativeResult = Assert.Single(native.Events, e => e.Type == "result");
+        Assert.True(nativeResult.Success);
+
+        var disabledEnvironment = new Dictionary<string, string>
+        {
+            [NativeLzma.DisableEnvironmentVariable] = "1"
+        };
+        var disabled = await RunWorkerAsync(request, environment: disabledEnvironment);
+        Assert.NotEqual(0, disabled.ExitCode);
+        var disabledFailure = disabled.Events.LastOrDefault(e => e.Type is "result" or "error");
+        Assert.NotNull(disabledFailure);
+        Assert.False(disabledFailure!.Success ?? false);
+        Assert.False(string.IsNullOrWhiteSpace(disabledFailure.Message) && string.IsNullOrWhiteSpace(disabled.Stderr));
+
+        var filtered = await RunWorkerAsync(new WorkerRequest
+        {
+            Operation = WorkerOperation.Test,
+            InputPath = Path.Combine(fixtures, "bcj_lzma2.7z"),
+            PowerMode = "Unlimited"
+        }, environment: disabledEnvironment);
+        Assert.Equal(0, filtered.ExitCode);
+        var filteredResult = Assert.Single(filtered.Events, e => e.Type == "result");
+        Assert.True(filteredResult.Success);
+    }
+
     private async Task<string> WriteRequestAsync(WorkerRequest request)
     {
         var directory = Path.Combine(_root, "requests");
@@ -207,7 +247,10 @@ public sealed class WorkerProcessTests : IDisposable
         return requestFile;
     }
 
-    private async Task<(int ExitCode, List<WorkerEvent> Events, string Stderr)> RunWorkerAsync(WorkerRequest request, int timeoutMs = 90_000)
+    private async Task<(int ExitCode, List<WorkerEvent> Events, string Stderr)> RunWorkerAsync(
+        WorkerRequest request,
+        int timeoutMs = 90_000,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         var worker = LocateWorker();
         var requestFile = await WriteRequestAsync(request);
@@ -223,6 +266,13 @@ public sealed class WorkerProcessTests : IDisposable
             WorkingDirectory = Path.GetDirectoryName(worker)!
         };
         startInfo.ArgumentList.Add(requestFile);
+        if (environment is not null)
+        {
+            foreach (var pair in environment)
+            {
+                startInfo.Environment[pair.Key] = pair.Value;
+            }
+        }
 
         using var process = Process.Start(startInfo)!;
         var events = new List<WorkerEvent>();

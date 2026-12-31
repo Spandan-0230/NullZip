@@ -1,12 +1,13 @@
-using SharpCompress.Compressors.LZMA;
+using NullZip.Core.Engine.Native;
 
 namespace NullZip.Core.Engine.SevenZip;
 
 /// <summary>
 /// In-house 7z container reader. Supports plain and encoded headers, AES-256 encryption,
-/// Copy/LZMA/LZMA2/AES coder chains, solid archives, multi-volume .7z.NNN sets and SFX stubs.
-/// Archives that use other coders (BCJ, BCJ2, PPMd, ...) are rejected with
-/// <see cref="SevenZipUnsupportedFeatureException"/> so ArchiveEngine can fall back to SharpCompress.
+/// Copy/LZMA/LZMA2/AES coder chains with Delta/BCJ post-filters, solid archives,
+/// multi-volume .7z.NNN sets and SFX stubs. Archives that use other coders (BCJ2, PPMd, ...)
+/// are rejected with <see cref="SevenZipUnsupportedFeatureException"/> so ArchiveEngine can
+/// fall back to SharpCompress.
 /// </summary>
 internal sealed class SevenZipArchive : IDisposable
 {
@@ -372,8 +373,9 @@ internal sealed class SevenZipArchive : IDisposable
         long inputSize = folder.PackSize;
         try
         {
-            foreach (var step in chain)
+            for (var i = 0; i < chain.Count; i++)
             {
+                var step = chain[i];
                 var coder = step.Coder;
                 var outputSize = step.OutputSize;
                 if (outputSize < 0)
@@ -381,46 +383,94 @@ internal sealed class SevenZipArchive : IDisposable
                     throw new InvalidDataException("The 7z coder has a negative output size.");
                 }
 
-                switch (coder)
+                if (coder.IsLzma1 || coder.IsLzma2)
                 {
-                    case { IsCopy: true }:
-                        if (outputSize != inputSize)
-                        {
-                            throw new InvalidDataException("The 7z Copy coder has mismatched input and output sizes.");
-                        }
-                        current = new BoundedReadStream(current, outputSize);
-                        break;
-
-                    case { IsLzma1: true }:
-                    case { IsLzma2: true }:
+                    var expectedLength = coder.IsLzma2 ? 1 : 5;
+                    if (coder.Properties is null || coder.Properties.Length != expectedLength)
                     {
-                        var expectedLength = coder.IsLzma2 ? 1 : 5;
-                        if (coder.Properties is null || coder.Properties.Length != expectedLength)
-                        {
-                            throw new InvalidDataException($"The 7z {coder.Name} coder properties are invalid.");
-                        }
-                        current = LzmaStream.Create(coder.Properties, current, inputSize, outputSize, leaveOpen: false);
-                        break;
+                        throw new InvalidDataException($"The 7z {coder.Name} coder properties are invalid.");
                     }
 
-                    case { IsAes: true }:
+                    List<NativeLzmaRawFilter>? postFilters = null;
+                    while (i + 1 < chain.Count && chain[i + 1].Coder.IsPostFilter)
                     {
-                        if (string.IsNullOrEmpty(password))
+                        i++;
+                        var filterStep = chain[i];
+                        var filterCoder = filterStep.Coder;
+                        if (filterStep.OutputSize != outputSize)
                         {
-                            throw new ArchivePasswordRequiredException();
+                            throw new InvalidDataException("The 7z filter coder has a mismatched output size.");
                         }
-                        if (coder.Properties is null)
+
+                        if (filterCoder.IsDelta)
                         {
-                            throw new InvalidDataException("The 7z AES coder is missing its properties.");
+                            if (filterCoder.Properties is null || filterCoder.Properties.Length != 1)
+                            {
+                                throw new InvalidDataException("The 7z Delta coder properties are invalid.");
+                            }
+                            postFilters ??= new List<NativeLzmaRawFilter>(3);
+                            postFilters.Add(NativeLzmaRawFilter.Delta(filterCoder.Properties));
                         }
-                        var parameters = SevenZipAesParameters.Parse(coder.Properties);
-                        var key = keys.GetKey(password, parameters.Cycles, parameters.Salt);
-                        current = new AesCbcDecryptStream(current, inputSize, outputSize, key, parameters.Iv);
-                        break;
+                        else
+                        {
+                            if (!filterCoder.TryGetBcjFilterId(out var filterId) ||
+                                filterCoder.Properties is { Length: > 0 })
+                            {
+                                throw new SevenZipUnsupportedFeatureException($"The 7z coder '{filterCoder.Name}' uses unsupported properties.");
+                            }
+                            postFilters ??= new List<NativeLzmaRawFilter>(3);
+                            postFilters.Add(NativeLzmaRawFilter.Bcj(filterId));
+                        }
                     }
 
-                    default:
-                        throw new SevenZipUnsupportedFeatureException($"The 7z coder '{coder.Name}' is not supported by the built-in engine.");
+                    if (postFilters is null)
+                    {
+                        current = LzmaDecodeStream.Create(coder.Properties, current, inputSize, outputSize, coder.IsLzma2, leaveOpen: false);
+                    }
+                    else
+                    {
+                        if (!LzmaDecodeStream.TryCreateFiltered(coder.Properties, postFilters, current, inputSize, outputSize, coder.IsLzma2, leaveOpen: false, out var filtered))
+                        {
+                            throw new SevenZipUnsupportedFeatureException("The 7z archive uses a filtered coder chain that requires the native LZMA decoder.");
+                        }
+                        current = filtered!;
+                    }
+                }
+                else if (coder.IsPostFilter)
+                {
+                    throw new SevenZipUnsupportedFeatureException($"The 7z coder '{coder.Name}' is not attached to a supported LZMA coder.");
+                }
+                else
+                {
+                    switch (coder)
+                    {
+                        case { IsCopy: true }:
+                            if (outputSize != inputSize)
+                            {
+                                throw new InvalidDataException("The 7z Copy coder has mismatched input and output sizes.");
+                            }
+                            current = new BoundedReadStream(current, outputSize);
+                            break;
+
+                        case { IsAes: true }:
+                        {
+                            if (string.IsNullOrEmpty(password))
+                            {
+                                throw new ArchivePasswordRequiredException();
+                            }
+                            if (coder.Properties is null)
+                            {
+                                throw new InvalidDataException("The 7z AES coder is missing its properties.");
+                            }
+                            var parameters = SevenZipAesParameters.Parse(coder.Properties);
+                            var key = keys.GetKey(password, parameters.Cycles, parameters.Salt);
+                            current = new AesCbcDecryptStream(current, inputSize, outputSize, key, parameters.Iv);
+                            break;
+                        }
+
+                        default:
+                            throw new SevenZipUnsupportedFeatureException($"The 7z coder '{coder.Name}' is not supported by the built-in engine.");
+                    }
                 }
 
                 inputSize = outputSize;

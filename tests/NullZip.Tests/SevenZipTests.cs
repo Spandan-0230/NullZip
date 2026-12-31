@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using NullZip.Core.Engine;
+using NullZip.Core.Engine.Native;
 using NullZip.Core.Engine.SevenZip;
 using NullZip.Core.Models;
 using NullZip.Core.Worker;
@@ -1020,9 +1021,15 @@ public sealed class SevenZipTests : IDisposable
     [Theory]
     [InlineData("py7zr_bcj.7z", null)]
     [InlineData("py7zr_bcj_encrypted.7z", "secret")]
-    public void Unsupported_Coder_Archives_Fall_Back_To_SharpCompress(string fixtureName, string? password)
+    public void Filtered_Coder_Archives_Decode_With_BuiltIn_Engine(string fixtureName, string? password)
     {
         var fixture = FixturePath(fixtureName);
+        using (var archive = SevenZipArchive.Open(fixture, password))
+        using (var folderStream = archive.OpenFolderStream(0))
+        {
+            Assert.IsType<NativeLzmaStream>(folderStream);
+        }
+
         var inspection = _engine.Inspect(fixture, password);
         Assert.Equal("7z", inspection.FormatId);
         Assert.Equal(2, inspection.Entries.Count(e => !e.IsDirectory));
@@ -1043,8 +1050,8 @@ public sealed class SevenZipTests : IDisposable
         var binary = File.ReadAllBytes(Path.Combine(output, "src", "x.bin"));
         Assert.Equal(20_000, text.Length);
         Assert.Equal(100_000, binary.Length);
-        Assert.StartsWith("69949507e827eed9", Convert.ToHexStringLower(SHA256.HashData(text)));
-        Assert.StartsWith("d96bab6a55ee326b", Convert.ToHexStringLower(SHA256.HashData(binary)));
+        Assert.Equal("69949507e827eed92ef420a9c91162b42ef9a97ed295539b520b653ea637c0b4", Convert.ToHexStringLower(SHA256.HashData(text)));
+        Assert.Equal("d96bab6a55ee326ba206dd4a85a6e95e14360d7fabbf448f03e689c24382b7d0", Convert.ToHexStringLower(SHA256.HashData(binary)));
 
         var test = Run(new WorkerRequest
         {
@@ -1054,6 +1061,47 @@ public sealed class SevenZipTests : IDisposable
         });
         Assert.True(test.Success);
         Assert.Equal(2, test.Entries);
+    }
+
+    [Theory]
+    [InlineData("5f.7z", "d.bin", 200_000, "59ae066081a93c19b7194763c40a6118dab5b13a4c0c5f1bd80b44a76863a128")]
+    [InlineData("BCJ2.7z", "probe.bin", 1_024, "785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9")]
+    [InlineData("PPMd.7z", "probe.txt", 6_800, "51dbed6ee4c8ab4e0cf287c92defe3b3948af3564b5850701f59fb0343599a77")]
+    public void Unsupported_Coder_Archives_Fall_Back_To_SharpCompress(
+        string fixtureName,
+        string expectedName,
+        int expectedSize,
+        string expectedHash)
+    {
+        var fixture = FixturePath(fixtureName);
+        Assert.Throws<SevenZipUnsupportedFeatureException>(() => SevenZipArchive.TryOpen(fixture, null, CancellationToken.None, out _));
+
+        var inspection = _engine.Inspect(fixture);
+        Assert.Equal("7z", inspection.FormatId);
+        var entry = Assert.Single(inspection.Entries, e => !e.IsDirectory);
+        Assert.Equal(expectedName, entry.Key.Replace('\\', '/'));
+        Assert.Equal(expectedSize, entry.Size);
+
+        var output = Path.Combine(_root, "fallback-out-" + Guid.NewGuid().ToString("N")[..6]);
+        var extract = Run(new WorkerRequest
+        {
+            Operation = WorkerOperation.Extract,
+            InputPath = fixture,
+            OutputPath = output
+        });
+        Assert.True(extract.Success);
+        Assert.Equal(1, extract.Entries);
+        var extracted = File.ReadAllBytes(Path.Combine(output, expectedName));
+        Assert.Equal(expectedSize, extracted.Length);
+        Assert.Equal(expectedHash, Convert.ToHexStringLower(SHA256.HashData(extracted)));
+
+        var test = Run(new WorkerRequest
+        {
+            Operation = WorkerOperation.Test,
+            InputPath = fixture
+        });
+        Assert.True(test.Success);
+        Assert.Equal(1, test.Entries);
     }
 
     [Fact]

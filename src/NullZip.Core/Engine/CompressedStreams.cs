@@ -1,3 +1,4 @@
+using NullZip.Core.Engine.Native;
 using SharpCompress.Compressors;
 using SharpCompress.Compressors.BZip2;
 using SharpCompress.Compressors.LZMA;
@@ -166,6 +167,18 @@ public static class CompressedStreams
             // decoding as an empty payload.
             var kind = KindFromMagic(header[..read])
                        ?? throw new InvalidDataException("The file is empty, damaged, or not a recognized compressed stream.");
+
+            if (kind is CompressedStreamKind.Xz or CompressedStreamKind.LZip &&
+                NativeLzma.Api is { } nativeApi &&
+                NativeLzmaStream.TryCreateContainer(
+                    nativeApi,
+                    file,
+                    isLZip: kind == CompressedStreamKind.LZip,
+                    leaveOpen: false,
+                    out var nativeStream))
+            {
+                return nativeStream!;
+            }
 
             Stream decoder = kind switch
             {

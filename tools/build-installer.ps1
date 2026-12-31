@@ -84,6 +84,21 @@ foreach ($rid in $Runtimes) {
     if (-not (Test-Path (Join-Path $pubDir 'worker\NullZip.Worker.exe'))) {
         throw "NullZip.Worker.exe is missing from the publish output for $rid."
     }
+    $nativeDllSource = Join-Path $root "src\NullZip.Core\Native\$rid\NullZip.Lzma.dll"
+    if (-not (Test-Path $nativeDllSource -PathType Leaf)) {
+        throw "Native LZMA library is missing for ${rid}: $nativeDllSource"
+    }
+    $nativeDllHash = (Get-FileHash $nativeDllSource -Algorithm SHA256).Hash
+    foreach ($nativeRelative in @('NullZip.Lzma.dll', 'worker\NullZip.Lzma.dll')) {
+        $nativePublished = Join-Path $pubDir $nativeRelative
+        if (-not (Test-Path $nativePublished -PathType Leaf)) {
+            throw "$nativeRelative is missing from the publish output for $rid."
+        }
+        $publishedHash = (Get-FileHash $nativePublished -Algorithm SHA256).Hash
+        if ($publishedHash -ne $nativeDllHash) {
+            throw "$nativeRelative in the publish output for $rid does not match the bundled library."
+        }
+    }
     if (-not (Test-Path (Join-Path $pubDir 'NullZipSfx.exe'))) {
         throw "NullZipSfx.exe is missing from the publish output for $rid."
     }

@@ -118,6 +118,7 @@ public sealed class ArchiveEngine
         }
 
         EnsureEntriesRead(session, entries.Count);
+        session.ValidateTail(cancellationToken);
         isEncrypted |= entries.Any(e => e.IsEncrypted);
         var formatId = DetermineFormatId(fullPath, session.Reader.Type);
         return new ArchiveInspection
@@ -927,6 +928,7 @@ public sealed class ArchiveEngine
         }
 
         EnsureEntriesRead(session, entriesSeen);
+        session.ValidateTail(cancellationToken);
         stopwatch.Stop();
         progress.Complete(entriesDone, bytesDone, bytesWritten);
         var archiveSize = GetArchiveSize(archivePath);
@@ -1390,6 +1392,11 @@ public sealed class ArchiveEngine
             return OpenGZipTarSession(path, options);
         }
 
+        if (TryGetNativeCompressedTarKind(path, out _))
+        {
+            return OpenNativeCompressedTarSession(path, options);
+        }
+
         Exception? archiveError = null;
         bool? indexHasEntries = null;
         IReadOnlyList<ArchiveEntryInfo>? metadata = null;
@@ -1473,10 +1480,58 @@ public sealed class ArchiveEngine
                name.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase);
     }
 
+    private static bool TryGetNativeCompressedTarKind(string path, out CompressedStreamKind kind)
+    {
+        var name = Path.GetFileName(path);
+        if (name.EndsWith(".tar.xz", StringComparison.OrdinalIgnoreCase) ||
+            name.EndsWith(".txz", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = CompressedStreamKind.Xz;
+            return true;
+        }
+        if (name.EndsWith(".tar.lz", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = CompressedStreamKind.LZip;
+            return true;
+        }
+        kind = default;
+        return false;
+    }
+
+    /// <summary>
+    /// Decompresses an XZ- or LZip-wrapped TAR through the native-backed stream decoder so large
+    /// archives don't fall back to the managed LZMA decoder. On successful completion the
+    /// validating wrapper drains the remaining decompressed bytes so the stream footer and
+    /// trailing-data checks run even when the TAR reader stops at the end-of-archive marker.
+    /// </summary>
+    private static ReaderSession OpenNativeCompressedTarSession(string path, ReaderOptions options)
+    {
+        var decoder = CompressedStreams.OpenDecompression(path);
+        try
+        {
+            var validating = new ValidatingDecompressionStream(decoder);
+            var streamOptions = ReaderOptions.ForExternalStream with
+            {
+                LookForHeader = options.LookForHeader,
+                Password = options.Password,
+                BufferSize = options.BufferSize,
+                DisableCheckIncomplete = options.DisableCheckIncomplete,
+                LeaveStreamOpen = true
+            };
+            var reader = new TarFactory().OpenReader(validating, streamOptions);
+            return new ReaderSession(reader, null, validating);
+        }
+        catch
+        {
+            decoder.Dispose();
+            throw;
+        }
+    }
+
     /// <summary>
     /// Decompresses a GZip-wrapped TAR explicitly so the GZip trailer (CRC and size) is validated
-    /// when the stream is disposed. SharpCompress's composite TAR reader otherwise stops silently
-    /// at a truncated deflate stream.
+    /// when the extraction completes. SharpCompress's composite TAR reader otherwise stops
+    /// silently at a truncated deflate stream.
     /// </summary>
     private static ReaderSession OpenGZipTarSession(string path, ReaderOptions options)
     {
@@ -1495,7 +1550,7 @@ public sealed class ArchiveEngine
                     LeaveStreamOpen = true
                 };
                 var reader = new TarFactory().OpenReader(gzip, streamOptions);
-                return new ReaderSession(reader, null, new CombinedStreamDisposable(gzip, file));
+                return new ReaderSession(reader, null, new CombinedStreamDisposable(gzip, file), tailValidation: gzip);
             }
             catch
             {
@@ -1518,13 +1573,15 @@ public sealed class ArchiveEngine
     }
 
     /// <summary>
-    /// Drains the remaining decompressed bytes before disposing so GZip trailer validation sees
-    /// the complete stream even when the TAR reader stops at the end-of-archive marker.
+    /// Validates the GZip trailer after a successful TAR pass by draining the remaining
+    /// decompressed bytes. Disposal alone never drains, so cancellation or an earlier read error
+    /// cannot trigger a long decompression or mask the original exception.
     /// </summary>
-    private sealed class GZipValidatingStream : Stream
+    private sealed class GZipValidatingStream : Stream, ITailValidated
     {
         private readonly SharpCompressGZipStream _inner;
         private bool _disposed;
+        private bool _innerDisposed;
 
         public GZipValidatingStream(SharpCompressGZipStream inner)
         {
@@ -1553,30 +1610,121 @@ public sealed class ArchiveEngine
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 
+        public void ValidateTail(CancellationToken cancellationToken)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            var buffer = new byte[64 * 1024];
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (_inner.Read(buffer, 0, buffer.Length) <= 0)
+                {
+                    break;
+                }
+            }
+
+            // SharpCompress only validates the GZip trailer (CRC and size) during Dispose, so
+            // finish the stream here where truncated or corrupt input must still fail the job.
+            _innerDisposed = true;
+            _inner.Dispose();
+        }
+
         protected override void Dispose(bool disposing)
         {
-            try
+            if (disposing && !_disposed)
             {
-                if (disposing && !_disposed)
+                _disposed = true;
+                if (!_innerDisposed)
                 {
-                    _disposed = true;
+                    _innerDisposed = true;
                     try
-                    {
-                        var buffer = new byte[64 * 1024];
-                        while (_inner.Read(buffer, 0, buffer.Length) > 0)
-                        {
-                        }
-                    }
-                    finally
                     {
                         _inner.Dispose();
                     }
+                    catch
+                    {
+                        // The session is being abandoned without a validated completion (a
+                        // metadata-only scan, cancellation, or an earlier read error). SharpCompress
+                        // validates the GZip trailer during Dispose; suppress that failure so it
+                        // cannot mask the original error or break a listing pass.
+                    }
                 }
             }
-            finally
+            base.Dispose(disposing);
+        }
+    }
+
+    /// <summary>
+    /// Validates the XZ/LZip end-of-stream footer after a successful TAR pass by draining the
+    /// remaining decompressed bytes. Disposal alone never drains, so cancellation or an earlier
+    /// read error cannot trigger a long decompression or mask the original exception.
+    /// </summary>
+    private sealed class ValidatingDecompressionStream : Stream, ITailValidated
+    {
+        private readonly Stream _inner;
+        private bool _disposed;
+
+        public ValidatingDecompressionStream(Stream inner)
+        {
+            _inner = inner;
+        }
+
+        public override bool CanRead => !_disposed && _inner.CanRead;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => _inner.Read(buffer, offset, count);
+        public override int Read(Span<byte> buffer) => _inner.Read(buffer);
+        public override int ReadByte() => _inner.ReadByte();
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            _inner.ReadAsync(buffer, cancellationToken);
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            _inner.ReadAsync(buffer, offset, count, cancellationToken);
+
+        public override void Flush()
+        {
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public void ValidateTail(CancellationToken cancellationToken)
+        {
+            if (_disposed)
             {
-                base.Dispose(disposing);
+                return;
             }
+
+            var buffer = new byte[64 * 1024];
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (_inner.Read(buffer, 0, buffer.Length) <= 0)
+                {
+                    return;
+                }
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && !_disposed)
+            {
+                _disposed = true;
+                _inner.Dispose();
+            }
+            base.Dispose(disposing);
         }
     }
 
@@ -1965,9 +2113,15 @@ public sealed class ArchiveEngine
             CompressionLevel.Optimal;
     }
 
+    private interface ITailValidated
+    {
+        void ValidateTail(CancellationToken cancellationToken);
+    }
+
     private sealed class ReaderSession : IDisposable
     {
         private readonly IDisposable? _extra;
+        private readonly ITailValidated? _tailValidation;
 
         public IReader Reader { get; }
         public IArchive? Archive { get; }
@@ -1981,7 +2135,8 @@ public sealed class ArchiveEngine
             IDisposable? extra = null,
             Exception? fallbackError = null,
             bool? indexHasEntries = null,
-            IReadOnlyList<ArchiveEntryInfo>? metadata = null)
+            IReadOnlyList<ArchiveEntryInfo>? metadata = null,
+            ITailValidated? tailValidation = null)
         {
             Reader = reader;
             Archive = archive;
@@ -1989,7 +2144,10 @@ public sealed class ArchiveEngine
             FallbackError = fallbackError;
             IndexHasEntries = indexHasEntries;
             Metadata = metadata;
+            _tailValidation = tailValidation ?? extra as ITailValidated;
         }
+
+        public void ValidateTail(CancellationToken cancellationToken) => _tailValidation?.ValidateTail(cancellationToken);
 
         public void Dispose()
         {
