@@ -41,7 +41,7 @@ public static class InstallerEngine
     private static extern bool MoveFileExW(string existingFileName, string? newFileName, uint flags);
 
     public static string Version =>
-        typeof(InstallerEngine).Assembly.GetName().Version?.ToString(3) ?? "0.1.0";
+        typeof(InstallerEngine).Assembly.GetName().Version?.ToString(3) ?? "0.1.1";
 
     public static bool HasPayload =>
         typeof(InstallerEngine).Assembly.GetManifestResourceInfo(PayloadResourceName) is not null;
