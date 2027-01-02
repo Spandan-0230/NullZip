@@ -285,7 +285,7 @@ public sealed class SettingsViewModel : ObservableObject
 
     public string ShellExePath => ShellIntegration.CurrentExePath;
     public string SettingsPath => SettingsStore.FilePath;
-    public string VersionText => "NullZip " + (typeof(SettingsViewModel).Assembly.GetName().Version?.ToString(3) ?? "0.1.1");
+    public string VersionText => "NullZip " + (typeof(SettingsViewModel).Assembly.GetName().Version?.ToString(3) ?? "0.1.2");
     public string LicenseText => "MIT License · Copyright (c) 2026 Spandan Bole";
     public string NoticesText => "Built with SharpCompress (MIT), liblzma 5.8.5 (0BSD), the .NET runtime (MIT), and the Inter typeface (SIL OFL 1.1). CRC-64, XXH64, BLAKE2sp, and BLAKE3 are clean-room implementations from public specifications — see THIRD_PARTY_NOTICES.md.";
 
