@@ -12,6 +12,7 @@ using NullZip.Core.Cli;
 using NullZip.Core.Engine;
 using NullZip.Core.Integration;
 using NullZip.Core.Models;
+using NullZip.Core.Power;
 using NullZip.Core.Worker;
 
 namespace NullZip.App.ViewModels;
@@ -263,10 +264,16 @@ public sealed class MainViewModel : ObservableObject
             case LaunchAction.ExtractHere:
             case LaunchAction.ExtractTo:
             {
-                var path = ResolveExistingPaths(command.Paths).FirstOrDefault(File.Exists);
-                if (path is not null && ShellExtractionPlanner.Create(command.Action, path) is { } plan)
+                var paths = ResolveExistingPaths(command.Paths).Where(File.Exists).ToList();
+                if (paths.Count == 0)
                 {
-                    _ = ExtractFromShellAsync(plan);
+                    break;
+                }
+
+                var plans = ShellExtractionPlanner.Create(command.Action, paths);
+                if (plans.Count > 0)
+                {
+                    _ = ExtractFromShellAsync(plans);
                 }
                 break;
             }
@@ -358,71 +365,164 @@ public sealed class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Runs an Explorer extraction directly against the queue. The archive is never loaded into
+    /// Runs an Explorer extraction directly against the queue. Archives are never loaded into
     /// Browse; only a metadata-only encryption probe runs so encrypted archives can ask for a
-    /// password before the job starts.
+    /// password before the job starts. Multiple archives share one destination for Extract files,
+    /// use each archive's folder for Extract Here, and get separate sibling folders for Extract to.
     /// </summary>
-    private async Task ExtractFromShellAsync(ShellExtractionPlan plan)
+    private async Task ExtractFromShellAsync(IReadOnlyList<ShellExtractionPlan> plans)
     {
         try
         {
-            var destination = plan.TargetFolder;
-            if (plan.NeedsDestinationPrompt)
+            if (plans.Count == 0)
             {
-                destination = DialogHelpers.PickFolder("Choose where to extract", Path.GetDirectoryName(plan.ArchivePath));
-                if (string.IsNullOrWhiteSpace(destination))
+                return;
+            }
+
+            string? sharedDestination = null;
+            if (plans.Any(p => p.NeedsDestinationPrompt))
+            {
+                sharedDestination = DialogHelpers.PickFolder(
+                    "Choose where to extract",
+                    Path.GetDirectoryName(plans[0].ArchivePath));
+                if (string.IsNullOrWhiteSpace(sharedDestination))
                 {
                     return;
                 }
             }
 
-            if (string.IsNullOrWhiteSpace(destination))
+            var targets = new List<(ShellExtractionPlan Plan, string Destination)>(plans.Count);
+            foreach (var plan in plans)
             {
-                ShowToast("Extraction failed", "Choose a folder to extract into.", "IconInfo");
-                return;
+                var destination = plan.NeedsDestinationPrompt ? sharedDestination : plan.TargetFolder;
+                if (string.IsNullOrWhiteSpace(destination))
+                {
+                    ShowToast("Extraction failed", "Choose a folder to extract into.", "IconInfo");
+                    return;
+                }
+
+                targets.Add((plan, destination));
             }
 
-            var archiveName = Path.GetFileName(plan.ArchivePath);
-            var (cancelled, password) = await ResolveShellExtractionPasswordAsync(plan.ArchivePath, archiveName);
-            if (cancelled)
+            var passwords = new List<string?>(targets.Count);
+            foreach (var target in targets)
             {
-                return;
-            }
+                var archiveName = Path.GetFileName(target.Plan.ArchivePath);
+                var (cancelled, password) = await ResolveShellExtractionPasswordAsync(target.Plan.ArchivePath, archiveName);
+                if (cancelled)
+                {
+                    return;
+                }
 
-            var mode = PowerDrawDialog.Prompt(
-                Application.Current?.MainWindow,
-                $"Extract {archiveName}",
-                $"All entries  →  {destination}",
-                JobKind.Extract,
-                AppServices.Settings);
-            if (mode is null)
-            {
-                return;
+                passwords.Add(password);
             }
 
             var settings = AppServices.Settings;
-            var request = new WorkerRequest
+            var owner = Application.Current?.MainWindow;
+            var modes = new PowerMode[targets.Count];
+            var sharedPowerDraw = true;
+            if (targets.Count == 1)
             {
-                Operation = WorkerOperation.Extract,
-                InputPath = plan.ArchivePath,
-                OutputPath = destination,
-                Password = password,
-                Overwrite = settings.OverwriteExisting,
-                PreserveFileTime = settings.PreserveTimestamps,
-                PowerMode = mode.Value.ToString(),
-                BufferSizeKb = settings.BufferSizeKb
-            };
+                var mode = PowerDrawDialog.Prompt(
+                    owner,
+                    $"Extract {Path.GetFileName(targets[0].Plan.ArchivePath)}",
+                    $"All entries  →  {targets[0].Destination}",
+                    JobKind.Extract,
+                    settings);
+                if (mode is null)
+                {
+                    return;
+                }
 
-            AppServices.Jobs.Enqueue(request, $"Extract {archiveName}", destination, mode.Value);
-            settings.RememberRecent(settings.RecentLocations, destination);
+                modes[0] = mode.Value;
+            }
+            else
+            {
+                var firstChoice = PowerDrawDialog.PromptBatch(
+                    owner,
+                    $"Extract {targets.Count} archives",
+                    BuildBatchDetail(targets),
+                    JobKind.Extract,
+                    settings,
+                    targets.Count);
+                if (firstChoice is null)
+                {
+                    return;
+                }
+
+                sharedPowerDraw = firstChoice.ApplyToAll;
+                modes[0] = firstChoice.Mode;
+                if (sharedPowerDraw)
+                {
+                    for (var i = 1; i < targets.Count; i++)
+                    {
+                        modes[i] = firstChoice.Mode;
+                    }
+                }
+                else
+                {
+                    for (var i = 1; i < targets.Count; i++)
+                    {
+                        var mode = PowerDrawDialog.Prompt(
+                            owner,
+                            $"Extract {Path.GetFileName(targets[i].Plan.ArchivePath)} ({i + 1} of {targets.Count})",
+                            $"All entries  →  {targets[i].Destination}",
+                            JobKind.Extract,
+                            settings);
+                        if (mode is null)
+                        {
+                            return;
+                        }
+
+                        modes[i] = mode.Value;
+                    }
+                }
+            }
+
+            for (var i = 0; i < targets.Count; i++)
+            {
+                var (plan, destination) = targets[i];
+                var archiveName = Path.GetFileName(plan.ArchivePath);
+                var request = new WorkerRequest
+                {
+                    Operation = WorkerOperation.Extract,
+                    InputPath = plan.ArchivePath,
+                    OutputPath = destination,
+                    Password = passwords[i],
+                    Overwrite = settings.OverwriteExisting,
+                    PreserveFileTime = settings.PreserveTimestamps,
+                    PowerMode = modes[i].ToString(),
+                    BufferSizeKb = settings.BufferSizeKb
+                };
+
+                AppServices.Jobs.Enqueue(request, $"Extract {archiveName}", destination, modes[i]);
+                settings.RememberRecent(settings.RecentLocations, destination);
+            }
+
             AppServices.SaveSettings();
-            ShowToast("Extraction queued", $"{archiveName} · {mode.Value}", "IconExtract");
+            if (targets.Count == 1)
+            {
+                ShowToast("Extraction queued", $"{Path.GetFileName(targets[0].Plan.ArchivePath)} · {modes[0]}", "IconExtract");
+            }
+            else
+            {
+                var powerText = sharedPowerDraw ? $" · {modes[0]}" : " · individual Power Draw";
+                ShowToast("Extraction queued", $"{targets.Count} archives{powerText}", "IconExtract");
+            }
+
             Navigate(NavPage.Queue);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             ShowToast("Extraction failed", ArchiveErrorFormatter.Describe(ex), "IconInfo");
         }
+    }
+
+    private static string BuildBatchDetail(IReadOnlyList<(ShellExtractionPlan Plan, string Destination)> targets)
+    {
+        var first = targets[0].Destination;
+        var sameDestination = targets.All(t => string.Equals(t.Destination, first, StringComparison.OrdinalIgnoreCase));
+        return sameDestination ? $"All entries  →  {first}" : "All entries  →  separate folders";
     }
 
     private async Task<(bool Cancelled, string? Password)> ResolveShellExtractionPasswordAsync(string archivePath, string archiveName)

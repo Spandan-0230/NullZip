@@ -98,10 +98,9 @@ public sealed class ShellExtractionPlannerTests
     public void ParseExtract_PlansDestinationPrompt()
     {
         var command = LaunchArguments.ParseInteraction(["--extract", @"D:\Downloads\bundle.7z"]);
-        var plan = ShellExtractionPlanner.Create(command);
+        var plan = Assert.Single(ShellExtractionPlanner.Create(command));
 
-        Assert.NotNull(plan);
-        Assert.Equal(@"D:\Downloads\bundle.7z", plan!.ArchivePath);
+        Assert.Equal(@"D:\Downloads\bundle.7z", plan.ArchivePath);
         Assert.Equal(ShellExtractionDestination.Prompt, plan.Destination);
         Assert.True(plan.NeedsDestinationPrompt);
         Assert.Null(plan.TargetFolder);
@@ -111,10 +110,9 @@ public sealed class ShellExtractionPlannerTests
     public void ParseExtractHere_PlansArchiveFolderWithoutPrompt()
     {
         var command = LaunchArguments.ParseInteraction(["--extract-here", @"D:\Downloads\bundle.tar.gz"]);
-        var plan = ShellExtractionPlanner.Create(command);
+        var plan = Assert.Single(ShellExtractionPlanner.Create(command));
 
-        Assert.NotNull(plan);
-        Assert.Equal(@"D:\Downloads\bundle.tar.gz", plan!.ArchivePath);
+        Assert.Equal(@"D:\Downloads\bundle.tar.gz", plan.ArchivePath);
         Assert.Equal(ShellExtractionDestination.ArchiveFolder, plan.Destination);
         Assert.False(plan.NeedsDestinationPrompt);
         Assert.Equal(@"D:\Downloads", plan.TargetFolder);
@@ -123,17 +121,76 @@ public sealed class ShellExtractionPlannerTests
     [Fact]
     public void ParseExtractTo_PlansSiblingFolderLikeExtractHere()
     {
-        var here = ShellExtractionPlanner.Create(
-            LaunchArguments.ParseInteraction(["--extract-here", @"D:\Downloads\bundle.tar.gz"]));
-        var to = ShellExtractionPlanner.Create(
-            LaunchArguments.ParseInteraction(["--extract-to", @"D:\Downloads\bundle.tar.gz"]));
+        var here = Assert.Single(ShellExtractionPlanner.Create(
+            LaunchArguments.ParseInteraction(["--extract-here", @"D:\Downloads\bundle.tar.gz"])));
+        var to = Assert.Single(ShellExtractionPlanner.Create(
+            LaunchArguments.ParseInteraction(["--extract-to", @"D:\Downloads\bundle.tar.gz"])));
 
-        Assert.NotNull(here);
-        Assert.NotNull(to);
-        Assert.False(here!.NeedsDestinationPrompt);
-        Assert.False(to!.NeedsDestinationPrompt);
+        Assert.False(here.NeedsDestinationPrompt);
+        Assert.False(to.NeedsDestinationPrompt);
         Assert.Equal(ShellExtractionDestination.NewFolder, to.Destination);
         Assert.Equal(@"D:\Downloads\bundle", to.TargetFolder);
+    }
+
+    [Theory]
+    [InlineData("--extract")]
+    [InlineData("--extract-here")]
+    [InlineData("--extract-to")]
+    public void ParseExtractMultiplePaths_AcceptsWholeSelection(string flag)
+    {
+        var command = LaunchArguments.ParseInteraction(
+            [flag, @"D:\Downloads\one.zip", @"D:\Downloads\two.zip", @"D:\Other\three.7z"]);
+
+        Assert.Equal([@"D:\Downloads\one.zip", @"D:\Downloads\two.zip", @"D:\Other\three.7z"], command.Paths);
+    }
+
+    [Fact]
+    public void MultipleExtract_AllShareOnePromptedDestination()
+    {
+        var plans = ShellExtractionPlanner.Create(
+            LaunchArguments.ParseInteraction(["--extract", @"D:\Downloads\a.zip", @"D:\Other\b.zip"]));
+
+        Assert.Equal(2, plans.Count);
+        Assert.All(plans, plan =>
+        {
+            Assert.Equal(ShellExtractionDestination.Prompt, plan.Destination);
+            Assert.True(plan.NeedsDestinationPrompt);
+            Assert.Null(plan.TargetFolder);
+        });
+    }
+
+    [Fact]
+    public void MultipleExtractHere_UsesEachArchiveFolder()
+    {
+        var plans = ShellExtractionPlanner.Create(
+            LaunchArguments.ParseInteraction(["--extract-here", @"D:\One\a.zip", @"D:\Two\b.zip"]));
+
+        Assert.Equal(2, plans.Count);
+        Assert.Equal(@"D:\One", plans[0].TargetFolder);
+        Assert.Equal(@"D:\Two", plans[1].TargetFolder);
+    }
+
+    [Fact]
+    public void MultipleExtractTo_CreatesSeparateUniqueFolders()
+    {
+        var plans = ShellExtractionPlanner.Create(
+            LaunchArguments.ParseInteraction(
+                ["--extract-to", @"D:\Downloads\a.zip", @"D:\Downloads\a.7z", @"D:\Downloads\b.zip"]));
+
+        Assert.Equal(3, plans.Count);
+        Assert.Equal(@"D:\Downloads\a", plans[0].TargetFolder);
+        Assert.Equal(@"D:\Downloads\a (2)", plans[1].TargetFolder);
+        Assert.Equal(@"D:\Downloads\b", plans[2].TargetFolder);
+    }
+
+    [Fact]
+    public void DuplicateArchivePaths_ArePlannedOnce()
+    {
+        var plans = ShellExtractionPlanner.Create(
+            LaunchAction.ExtractHere,
+            [@"D:\One\a.zip", @"D:\One\a.zip"]);
+
+        Assert.Single(plans);
     }
 
     [Theory]
@@ -143,7 +200,7 @@ public sealed class ShellExtractionPlannerTests
     [InlineData(LaunchAction.Auto)]
     public void NonExtractActions_ReturnNoPlan(LaunchAction action)
     {
-        Assert.Null(ShellExtractionPlanner.Create(action, @"D:\Downloads\bundle.7z"));
+        Assert.Empty(ShellExtractionPlanner.Create(action, [@"D:\Downloads\bundle.7z"]));
     }
 }
 

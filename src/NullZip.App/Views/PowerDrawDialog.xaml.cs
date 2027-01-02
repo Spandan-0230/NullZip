@@ -7,6 +7,8 @@ using NullZip.Core.Power;
 
 namespace NullZip.App.Views;
 
+public sealed record PowerDrawChoice(PowerMode Mode, bool ApplyToAll);
+
 public partial class PowerDrawDialog : Window
 {
     public PowerPlan PlanEco { get; } = PowerPlanner.Create(PowerMode.Eco);
@@ -22,7 +24,7 @@ public partial class PowerDrawDialog : Window
         InitializeComponent();
     }
 
-    private PowerDrawDialog(string jobTitle, string jobDetail, JobKind kind, AppSettings settings) : this()
+    private PowerDrawDialog(string jobTitle, string jobDetail, JobKind kind, AppSettings settings, int archiveCount) : this()
     {
         DataContext = this;
         JobTitleText.Text = jobTitle;
@@ -35,6 +37,13 @@ public partial class PowerDrawDialog : Window
         });
 
         ReservationText.Text = PlanUnlimited.ReservationLabel + " · RAM budget enforced per job";
+        if (archiveCount > 1)
+        {
+            BatchScopeRow.Visibility = Visibility.Visible;
+            ApplyToAllCheck.Content = $"Use this choice for all {archiveCount} archives";
+            ApplyToAllCheck.IsChecked = true;
+        }
+
         RememberCheck.IsChecked = settings.RememberPowerChoice;
 
         var initial = settings.ResolveDefaultPowerMode();
@@ -48,7 +57,16 @@ public partial class PowerDrawDialog : Window
     /// </summary>
     public static PowerMode? Prompt(Window? owner, string jobTitle, string jobDetail, JobKind kind, AppSettings settings)
     {
-        var dialog = new PowerDrawDialog(jobTitle, jobDetail, kind, settings);
+        return PromptBatch(owner, jobTitle, jobDetail, kind, settings, archiveCount: 1)?.Mode;
+    }
+
+    /// <summary>
+    /// Shows the mandatory Power Draw prompt. For multi-archive jobs the dialog offers a shared
+    /// choice for all archives or one choice per archive.
+    /// </summary>
+    public static PowerDrawChoice? PromptBatch(Window? owner, string jobTitle, string jobDetail, JobKind kind, AppSettings settings, int archiveCount)
+    {
+        var dialog = new PowerDrawDialog(jobTitle, jobDetail, kind, settings, archiveCount);
         if (owner is not null && owner.IsVisible)
         {
             dialog.Owner = owner;
@@ -65,6 +83,7 @@ public partial class PowerDrawDialog : Window
         }
 
         var mode = dialog.SelectedMode;
+        var applyToAll = archiveCount <= 1 || dialog.ApplyToAllCheck.IsChecked == true;
         if (dialog.RememberChoice)
         {
             settings.RememberPowerChoice = true;
@@ -76,7 +95,7 @@ public partial class PowerDrawDialog : Window
         }
 
         AppServices.SaveSettings();
-        return mode;
+        return new PowerDrawChoice(mode, applyToAll);
     }
 
     private void SelectMode(PowerMode mode, bool focus)

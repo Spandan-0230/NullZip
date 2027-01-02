@@ -25,6 +25,7 @@
         <RowDefinition Height="Auto"/>
         <RowDefinition Height="Auto"/>
         <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
       </Grid.RowDefinitions>
 
       <!-- Header -->
@@ -292,8 +293,18 @@
         </StackPanel>
       </Border>
 
+      <!-- Batch scope -->
+      <Grid x:Name="BatchScopeRow" Grid.Row="4" Margin="2,14,2,0" Visibility="Collapsed">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <CheckBox x:Name="ApplyToAllCheck" Style="{StaticResource NzCheckBox}" Content="Use this choice for all archives" IsChecked="True" VerticalAlignment="Center" AutomationProperties.Name="Use this Power Draw for all archives"/>
+        <TextBlock Grid.Column="1" Text="Uncheck to pick Power Draw for each archive separately." FontSize="11.5" Foreground="#6F6F6F" VerticalAlignment="Center"/>
+      </Grid>
+
       <!-- Remember -->
-      <Grid Grid.Row="4" Margin="2,16,2,0">
+      <Grid Grid.Row="5" Margin="2,16,2,0">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*"/>
           <ColumnDefinition Width="Auto"/>
@@ -303,7 +314,7 @@
       </Grid>
 
       <!-- Actions -->
-      <Grid Grid.Row="5" Margin="0,22,0,0">
+      <Grid Grid.Row="6" Margin="0,22,0,0">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*"/>
           <ColumnDefinition Width="Auto"/>

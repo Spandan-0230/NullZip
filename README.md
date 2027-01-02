@@ -273,12 +273,15 @@ rights are required.
     entries for 7z and ZIP named after the selection, and a **CRC SHA** submenu for
     CRC-32, CRC-64, XXH64, BLAKE3, BLAKE2sp, SHA-256, SHA-512, SHA-384, SHA-1, or all
     algorithms together.
-  - Right-click a recognized archive file (or split volume): the same submenu plus
-    **Open archive**, **Extract files...**, **Extract Here**, and **Extract to
-    "<name>\"**. The three extract actions go straight to the Power Draw prompt and
-    queue without opening the archive in Browse: **Extract files...** asks for a
-    destination folder, **Extract Here** uses the archive's folder, and **Extract to**
-    uses a sibling folder named after the archive.
+  - Right-click one or more recognized archive files (or a split volume): the same
+    submenu plus **Extract files...**, **Extract Here**, and **Extract to** (and
+    **Open archive** for a single file). The three extract actions go straight to the
+    Power Draw prompt and queue without opening archives in Browse:
+    **Extract files...** uses one chosen destination folder for the whole selection,
+    **Extract Here** extracts each archive into its own folder, and **Extract to**
+    creates a separate sibling folder per archive (with ` (2)`, ` (3)`, ... suffixes
+    when two archives share a name). For multi-archive jobs the Power Draw dialog can
+    apply one choice to all archives or be shown separately for each archive.
   - Quick compress entries confirm before overwriting an existing archive. Checksum
     actions open the Checksum Toolkit and stay prompt-free; every action that creates
     or extracts an archive still shows the Power Draw prompt first.

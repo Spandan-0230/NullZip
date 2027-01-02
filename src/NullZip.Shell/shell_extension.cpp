@@ -1195,24 +1195,41 @@ public:
             return E_OUTOFMEMORY;
         }
 
-        const bool isArchive = _pathCount == 1 && IsArchivePath(_paths[0]);
+        bool isArchive = _pathCount > 0;
+        for (UINT i = 0; i < _pathCount && isArchive; ++i)
+        {
+            if (_paths[i] == nullptr || !IsArchivePath(_paths[i]))
+            {
+                isArchive = false;
+            }
+        }
 
         if (isArchive)
         {
-            AddStringItem(submenu, idCmdFirst + kCmdOpen, L"Open archive");
+            if (_pathCount == 1)
+            {
+                AddStringItem(submenu, idCmdFirst + kCmdOpen, L"Open archive");
+            }
             AddStringItem(submenu, idCmdFirst + kCmdExtract, L"Extract files...");
             AddStringItem(submenu, idCmdFirst + kCmdExtractHere, L"Extract Here");
 
-            if (!GetExtractFolderName(_paths[0], folderName, kNameCap))
+            if (_pathCount == 1)
             {
-                CopyRange(folderName, kNameCap, L"extracted", 9);
+                if (!GetExtractFolderName(_paths[0], folderName, kNameCap))
+                {
+                    CopyRange(folderName, kNameCap, L"extracted", 9);
+                }
+                TextBuilder builder;
+                builder.Init(label, kLabelCap);
+                builder.Append(L"Extract to \"");
+                builder.AppendEscaped(folderName);
+                builder.Append(L"\\\"");
+                AddStringItem(submenu, idCmdFirst + kCmdExtractTo, label);
             }
-            TextBuilder builder;
-            builder.Init(label, kLabelCap);
-            builder.Append(L"Extract to \"");
-            builder.AppendEscaped(folderName);
-            builder.Append(L"\\\"");
-            AddStringItem(submenu, idCmdFirst + kCmdExtractTo, label);
+            else
+            {
+                AddStringItem(submenu, idCmdFirst + kCmdExtractTo, L"Extract to separate folders");
+            }
             AppendSeparator(submenu);
         }
 
@@ -1354,15 +1371,15 @@ public:
                 break;
             case kCmdExtract:
                 builder.Append(L" --extract");
-                ok = AppendCommandLineArg(builder, _paths[0]);
+                ok = AppendAllPaths(builder);
                 break;
             case kCmdExtractHere:
                 builder.Append(L" --extract-here");
-                ok = AppendCommandLineArg(builder, _paths[0]);
+                ok = AppendAllPaths(builder);
                 break;
             case kCmdExtractTo:
                 builder.Append(L" --extract-to");
-                ok = AppendCommandLineArg(builder, _paths[0]);
+                ok = AppendAllPaths(builder);
                 break;
             case kCmdAddArchive:
             case kCmdAddArchiveEmail:

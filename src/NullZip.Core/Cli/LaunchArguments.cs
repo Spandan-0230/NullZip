@@ -62,9 +62,9 @@ public static class LaunchArguments
     public static LaunchCommand ParseInteraction(IReadOnlyList<string> args)
     {
         string? open = null;
-        string? extract = null;
-        string? extractHere = null;
-        string? extractTo = null;
+        List<string>? extract = null;
+        List<string>? extractHere = null;
+        List<string>? extractTo = null;
         string? quickFormat = null;
         string? checksumAlgorithm = null;
         var emailAfter = false;
@@ -99,28 +99,22 @@ public static class LaunchArguments
 
             if (token.Equals(ExtractFlag, StringComparison.OrdinalIgnoreCase))
             {
-                if (TryTakeValue(args, ref i, out var value))
-                {
-                    extract ??= value;
-                }
+                extract ??= [];
+                AppendPaths(args, ref i, extract);
                 continue;
             }
 
             if (token.Equals(ExtractHereFlag, StringComparison.OrdinalIgnoreCase))
             {
-                if (TryTakeValue(args, ref i, out var value))
-                {
-                    extractHere ??= value;
-                }
+                extractHere ??= [];
+                AppendPaths(args, ref i, extractHere);
                 continue;
             }
 
             if (token.Equals(ExtractToFlag, StringComparison.OrdinalIgnoreCase))
             {
-                if (TryTakeValue(args, ref i, out var value))
-                {
-                    extractTo ??= value;
-                }
+                extractTo ??= [];
+                AppendPaths(args, ref i, extractTo);
                 continue;
             }
 
@@ -178,19 +172,19 @@ public static class LaunchArguments
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(extractHere))
+        if (extractHere is { Count: > 0 })
         {
-            return new LaunchCommand(LaunchAction.ExtractHere, [extractHere]);
+            return new LaunchCommand(LaunchAction.ExtractHere, extractHere);
         }
 
-        if (!string.IsNullOrWhiteSpace(extractTo))
+        if (extractTo is { Count: > 0 })
         {
-            return new LaunchCommand(LaunchAction.ExtractTo, [extractTo]);
+            return new LaunchCommand(LaunchAction.ExtractTo, extractTo);
         }
 
-        if (!string.IsNullOrWhiteSpace(extract))
+        if (extract is { Count: > 0 })
         {
-            return new LaunchCommand(LaunchAction.Extract, [extract]);
+            return new LaunchCommand(LaunchAction.Extract, extract);
         }
 
         if (!string.IsNullOrWhiteSpace(checksumAlgorithm))
@@ -227,6 +221,18 @@ public static class LaunchArguments
     }
 
     private static bool IsFlag(string token) => token.StartsWith("--", StringComparison.Ordinal);
+
+    private static void AppendPaths(IReadOnlyList<string> args, ref int index, List<string> destination)
+    {
+        while (index + 1 < args.Count && !IsFlag(args[index + 1]))
+        {
+            var value = args[++index];
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                destination.Add(value);
+            }
+        }
+    }
 
     private static bool TryTakeValue(IReadOnlyList<string> args, ref int index, out string value)
     {

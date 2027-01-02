@@ -531,8 +531,10 @@ public sealed class JobManager
         {
             while (true)
             {
-                JobItem? next = null;
-                OnUi(() => next = Jobs.FirstOrDefault(j => j.Status == JobStatus.Queued));
+                // Must read the queue synchronously: after the first job this loop resumes on
+                // a worker thread, where an async BeginInvoke would leave `next` null and
+                // strand every remaining queued job.
+                var next = OnUiSync(() => Jobs.FirstOrDefault(j => j.Status == JobStatus.Queued));
                 if (next is null)
                 {
                     return;
@@ -549,11 +551,7 @@ public sealed class JobManager
             }
 
             // A job could have been queued between the last check and clearing the flag.
-            bool hasQueued;
-            var found = false;
-            OnUi(() => found = Jobs.Any(j => j.Status == JobStatus.Queued));
-            hasQueued = found;
-            if (hasQueued)
+            if (OnUiSync(() => Jobs.Any(j => j.Status == JobStatus.Queued)))
             {
                 _ = EnsurePumpAsync();
             }
@@ -903,6 +901,9 @@ public sealed class JobManager
             _dispatcher.BeginInvoke(action);
         }
     }
+
+    private T OnUiSync<T>(Func<T> func) =>
+        _dispatcher.CheckAccess() ? func() : _dispatcher.Invoke(func);
 
     public void Shutdown()
     {
