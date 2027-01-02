@@ -243,9 +243,6 @@ public sealed class BrowseViewModel : ObservableObject
     public ICommand ToggleFavoriteCommand { get; }
     public ICommand CopyPathCommand { get; }
 
-    /// <summary>Runs the same destination and Power Draw prompts as the Extract all button.</summary>
-    public Task PromptExtractAllAsync() => ExtractAsync(all: true);
-
     public async Task OpenArchiveAsync(string path, string? password = null, bool promptOnPasswordError = true)
     {
         if (string.IsNullOrWhiteSpace(path))
@@ -444,36 +441,6 @@ public sealed class BrowseViewModel : ObservableObject
         {
             // Clipboard can be locked by another process.
         }
-    }
-
-    /// <summary>
-    /// Extracts every entry into a chosen destination without showing the folder picker.
-    /// Used by the Explorer "Extract Here" and "Extract to" actions. Returns false when the
-    /// archive is not loaded, its password prompt was cancelled, or Power Draw was dismissed.
-    /// </summary>
-    public bool QueueExtractAllTo(string archivePath, string destination)
-    {
-        if (_inspection is null || _archivePath is null || !IsArchiveLoaded || string.IsNullOrWhiteSpace(destination))
-        {
-            return false;
-        }
-
-        string requestedPath;
-        try
-        {
-            requestedPath = Path.GetFullPath(archivePath);
-        }
-        catch
-        {
-            return false;
-        }
-
-        if (!string.Equals(requestedPath, _archivePath, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        return QueueExtract(destination, selectedKeys: null);
     }
 
     private Task ExtractAsync(bool all)

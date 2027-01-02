@@ -92,6 +92,61 @@ public sealed class ShellLaunchArgumentsTests
     }
 }
 
+public sealed class ShellExtractionPlannerTests
+{
+    [Fact]
+    public void ParseExtract_PlansDestinationPrompt()
+    {
+        var command = LaunchArguments.ParseInteraction(["--extract", @"D:\Downloads\bundle.7z"]);
+        var plan = ShellExtractionPlanner.Create(command);
+
+        Assert.NotNull(plan);
+        Assert.Equal(@"D:\Downloads\bundle.7z", plan!.ArchivePath);
+        Assert.Equal(ShellExtractionDestination.Prompt, plan.Destination);
+        Assert.True(plan.NeedsDestinationPrompt);
+        Assert.Null(plan.TargetFolder);
+    }
+
+    [Fact]
+    public void ParseExtractHere_PlansArchiveFolderWithoutPrompt()
+    {
+        var command = LaunchArguments.ParseInteraction(["--extract-here", @"D:\Downloads\bundle.tar.gz"]);
+        var plan = ShellExtractionPlanner.Create(command);
+
+        Assert.NotNull(plan);
+        Assert.Equal(@"D:\Downloads\bundle.tar.gz", plan!.ArchivePath);
+        Assert.Equal(ShellExtractionDestination.ArchiveFolder, plan.Destination);
+        Assert.False(plan.NeedsDestinationPrompt);
+        Assert.Equal(@"D:\Downloads", plan.TargetFolder);
+    }
+
+    [Fact]
+    public void ParseExtractTo_PlansSiblingFolderLikeExtractHere()
+    {
+        var here = ShellExtractionPlanner.Create(
+            LaunchArguments.ParseInteraction(["--extract-here", @"D:\Downloads\bundle.tar.gz"]));
+        var to = ShellExtractionPlanner.Create(
+            LaunchArguments.ParseInteraction(["--extract-to", @"D:\Downloads\bundle.tar.gz"]));
+
+        Assert.NotNull(here);
+        Assert.NotNull(to);
+        Assert.False(here!.NeedsDestinationPrompt);
+        Assert.False(to!.NeedsDestinationPrompt);
+        Assert.Equal(ShellExtractionDestination.NewFolder, to.Destination);
+        Assert.Equal(@"D:\Downloads\bundle", to.TargetFolder);
+    }
+
+    [Theory]
+    [InlineData(LaunchAction.Open)]
+    [InlineData(LaunchAction.Compress)]
+    [InlineData(LaunchAction.Checksum)]
+    [InlineData(LaunchAction.Auto)]
+    public void NonExtractActions_ReturnNoPlan(LaunchAction action)
+    {
+        Assert.Null(ShellExtractionPlanner.Create(action, @"D:\Downloads\bundle.7z"));
+    }
+}
+
 public sealed class ShellExtensionDefinitionTests
 {
     [Fact]

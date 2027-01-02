@@ -275,7 +275,10 @@ rights are required.
     algorithms together.
   - Right-click a recognized archive file (or split volume): the same submenu plus
     **Open archive**, **Extract files...**, **Extract Here**, and **Extract to
-    "<name>\"**.
+    "<name>\"**. The three extract actions go straight to the Power Draw prompt and
+    queue without opening the archive in Browse: **Extract files...** asks for a
+    destination folder, **Extract Here** uses the archive's folder, and **Extract to**
+    uses a sibling folder named after the archive.
   - Quick compress entries confirm before overwriting an existing archive. Checksum
     actions open the Checksum Toolkit and stay prompt-free; every action that creates
     or extracts an archive still shows the Power Draw prompt first.

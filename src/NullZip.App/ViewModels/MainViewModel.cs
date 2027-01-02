@@ -9,8 +9,10 @@ using NullZip.App.Infrastructure;
 using NullZip.App.Services;
 using NullZip.App.Views;
 using NullZip.Core.Cli;
+using NullZip.Core.Engine;
 using NullZip.Core.Integration;
 using NullZip.Core.Models;
+using NullZip.Core.Worker;
 
 namespace NullZip.App.ViewModels;
 
@@ -258,30 +260,13 @@ public sealed class MainViewModel : ObservableObject
                 break;
             }
             case LaunchAction.Extract:
-            {
-                var path = ResolveExistingPaths(command.Paths).FirstOrDefault(File.Exists);
-                if (path is not null)
-                {
-                    _ = OpenArchiveAndPromptExtractAsync(path);
-                }
-                break;
-            }
             case LaunchAction.ExtractHere:
-            {
-                var path = ResolveExistingPaths(command.Paths).FirstOrDefault(File.Exists);
-                if (path is not null)
-                {
-                    var destination = Path.GetDirectoryName(path) ?? string.Empty;
-                    _ = OpenArchiveAndExtractToAsync(path, destination);
-                }
-                break;
-            }
             case LaunchAction.ExtractTo:
             {
                 var path = ResolveExistingPaths(command.Paths).FirstOrDefault(File.Exists);
-                if (path is not null)
+                if (path is not null && ShellExtractionPlanner.Create(command.Action, path) is { } plan)
                 {
-                    _ = OpenArchiveAndExtractToAsync(path, ArchiveNaming.GetExtractDestinationPath(path));
+                    _ = ExtractFromShellAsync(plan);
                 }
                 break;
             }
@@ -372,16 +357,114 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
-    private async Task OpenArchiveAndPromptExtractAsync(string path)
+    /// <summary>
+    /// Runs an Explorer extraction directly against the queue. The archive is never loaded into
+    /// Browse; only a metadata-only encryption probe runs so encrypted archives can ask for a
+    /// password before the job starts.
+    /// </summary>
+    private async Task ExtractFromShellAsync(ShellExtractionPlan plan)
     {
-        await OpenArchiveInBrowseAsync(path);
-        await Browse.PromptExtractAllAsync();
+        try
+        {
+            var destination = plan.TargetFolder;
+            if (plan.NeedsDestinationPrompt)
+            {
+                destination = DialogHelpers.PickFolder("Choose where to extract", Path.GetDirectoryName(plan.ArchivePath));
+                if (string.IsNullOrWhiteSpace(destination))
+                {
+                    return;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(destination))
+            {
+                ShowToast("Extraction failed", "Choose a folder to extract into.", "IconInfo");
+                return;
+            }
+
+            var archiveName = Path.GetFileName(plan.ArchivePath);
+            var (cancelled, password) = await ResolveShellExtractionPasswordAsync(plan.ArchivePath, archiveName);
+            if (cancelled)
+            {
+                return;
+            }
+
+            var mode = PowerDrawDialog.Prompt(
+                Application.Current?.MainWindow,
+                $"Extract {archiveName}",
+                $"All entries  →  {destination}",
+                JobKind.Extract,
+                AppServices.Settings);
+            if (mode is null)
+            {
+                return;
+            }
+
+            var settings = AppServices.Settings;
+            var request = new WorkerRequest
+            {
+                Operation = WorkerOperation.Extract,
+                InputPath = plan.ArchivePath,
+                OutputPath = destination,
+                Password = password,
+                Overwrite = settings.OverwriteExisting,
+                PreserveFileTime = settings.PreserveTimestamps,
+                PowerMode = mode.Value.ToString(),
+                BufferSizeKb = settings.BufferSizeKb
+            };
+
+            AppServices.Jobs.Enqueue(request, $"Extract {archiveName}", destination, mode.Value);
+            settings.RememberRecent(settings.RecentLocations, destination);
+            AppServices.SaveSettings();
+            ShowToast("Extraction queued", $"{archiveName} · {mode.Value}", "IconExtract");
+            Navigate(NavPage.Queue);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ShowToast("Extraction failed", ArchiveErrorFormatter.Describe(ex), "IconInfo");
+        }
     }
 
-    private async Task OpenArchiveAndExtractToAsync(string path, string destination)
+    private async Task<(bool Cancelled, string? Password)> ResolveShellExtractionPasswordAsync(string archivePath, string archiveName)
     {
-        await OpenArchiveInBrowseAsync(path);
-        Browse.QueueExtractAllTo(path, destination);
+        string? password = null;
+        var retry = false;
+        while (true)
+        {
+            try
+            {
+                var encrypted = await AppServices.Engine.IsEncryptedAsync(archivePath, password);
+                if (!encrypted || !string.IsNullOrEmpty(password))
+                {
+                    return (false, password);
+                }
+
+                var entered = PasswordDialog.Prompt(Application.Current?.MainWindow, archiveName, retry);
+                if (string.IsNullOrEmpty(entered))
+                {
+                    return (true, null);
+                }
+
+                password = entered;
+                retry = true;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (!ArchiveErrorFormatter.IsPasswordRelated(ex))
+                {
+                    throw;
+                }
+
+                var entered = PasswordDialog.Prompt(Application.Current?.MainWindow, archiveName, retry || !string.IsNullOrEmpty(password));
+                if (string.IsNullOrEmpty(entered))
+                {
+                    return (true, null);
+                }
+
+                password = entered;
+                retry = true;
+            }
+        }
     }
 
     /// <summary>Registers a create job so its finished archive opens in the default mail app.</summary>

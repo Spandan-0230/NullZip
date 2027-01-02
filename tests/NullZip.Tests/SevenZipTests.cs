@@ -966,6 +966,40 @@ public sealed class SevenZipTests : IDisposable
     }
 
     [Theory]
+    [InlineData("py7zr_plain.7z", null, false)]
+    [InlineData("py7zr_encrypted_data.7z", null, true)]
+    [InlineData("py7zr_encrypted_data.7z", "secret", true)]
+    [InlineData("py7zr_encrypted_header.7z", "secret", true)]
+    [InlineData("sample.txt.xz", null, false)]
+    public void EncryptionProbe_DetectsEncryptionFromHeadersOnly(string fixtureName, string? password, bool expected)
+    {
+        Assert.Equal(expected, _engine.IsEncrypted(FixturePath(fixtureName), password));
+    }
+
+    [Fact]
+    public void EncryptionProbe_HeaderEncrypted_ReportsPasswordFailures()
+    {
+        var fixture = FixturePath("py7zr_encrypted_header.7z");
+
+        Assert.Throws<ArchivePasswordRequiredException>(() => _engine.IsEncrypted(fixture));
+        Assert.Throws<ArchiveWrongPasswordException>(() => _engine.IsEncrypted(fixture, "wrong"));
+    }
+
+    [Fact]
+    public void EncryptionProbe_PlainZip_ReturnsFalse()
+    {
+        var archivePath = Path.Combine(_root, "plain.zip");
+        using (var zip = new System.IO.Compression.ZipArchive(File.Create(archivePath), System.IO.Compression.ZipArchiveMode.Create))
+        {
+            var entry = zip.CreateEntry("a.txt");
+            using var writer = new StreamWriter(entry.Open());
+            writer.Write("hello");
+        }
+
+        Assert.False(_engine.IsEncrypted(archivePath));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void Reads_Py7zr_Encrypted_Fixtures(bool encryptedHeader)

@@ -29,6 +29,9 @@ public sealed class ArchiveEngine
     private static readonly Regex SevenZipCandidateName = new(
         @"\.(7z|exe)(\.\d{3,})?$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex SevenZipSplitSuffix = new(
+        @"\.7z\.\d{3,}$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly HashSet<string> ReaderFirstExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".tgz", ".tbz", ".tbz2", ".txz", ".tzst", ".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst", ".tar.lz"
@@ -37,6 +40,86 @@ public sealed class ArchiveEngine
     public Task<ArchiveInspection> InspectAsync(string archivePath, string? password = null, CancellationToken cancellationToken = default)
     {
         return Task.Run(() => Inspect(archivePath, password, cancellationToken), cancellationToken);
+    }
+
+    /// <summary>
+    /// Reports whether an archive needs a password by reading only header/index metadata.
+    /// Used by Explorer extraction actions so they can prompt before queueing without listing
+    /// entries in Browse. Header-encrypted archives throw the same password exceptions as
+    /// <see cref="Inspect"/> when the password is missing or wrong.
+    /// </summary>
+    public Task<bool> IsEncryptedAsync(string archivePath, string? password = null, CancellationToken cancellationToken = default)
+    {
+        return Task.Run(() => IsEncrypted(archivePath, password, cancellationToken), cancellationToken);
+    }
+
+    public bool IsEncrypted(string archivePath, string? password = null, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(archivePath))
+        {
+            throw new ArgumentException("Choose an archive to open.", nameof(archivePath));
+        }
+
+        var fullPath = ResolveArchiveInputPath(Path.GetFullPath(archivePath));
+        if (!File.Exists(fullPath))
+        {
+            throw new FileNotFoundException("The archive no longer exists.", fullPath);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (CompressedStreams.IsSingleStreamFileName(fullPath))
+        {
+            return false;
+        }
+
+        var useSharpCompressFallback = false;
+        if (IsSevenZipCandidate(fullPath))
+        {
+            try
+            {
+                if (SevenZipArchive.TryOpen(fullPath, password, cancellationToken, out var sevenZip))
+                {
+                    using (sevenZip)
+                    {
+                        return sevenZip!.IsEncrypted;
+                    }
+                }
+            }
+            catch (SevenZipUnsupportedFeatureException)
+            {
+                useSharpCompressFallback = true;
+            }
+
+            fullPath = VolumeStore.FindSfxPayloadFirstVolume(fullPath) ?? fullPath;
+        }
+
+        if (!useSharpCompressFallback && !CanBeEncrypted(fullPath))
+        {
+            return false;
+        }
+
+        var options = CreateReaderOptions(password);
+        using var archive = ArchiveFactory.OpenArchive(fullPath, options);
+        foreach (var entry in archive.Entries)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (entry.IsEncrypted)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool CanBeEncrypted(string path)
+    {
+        var name = Path.GetFileName(path).ToLowerInvariant();
+        return name.EndsWith(".7z") || SevenZipSplitSuffix.IsMatch(name) ||
+               name.EndsWith(".zip") || name.EndsWith(".rar") ||
+               name.EndsWith(".jar") || name.EndsWith(".apk") || name.EndsWith(".nupkg") ||
+               name.EndsWith(".docx") || name.EndsWith(".xlsx") || name.EndsWith(".pptx") ||
+               name.EndsWith(".epub");
     }
 
     public Task<WorkerEvent> ExecuteAsync(WorkerRequest request, Action<WorkerEvent>? onProgress, PauseController pause, CancellationToken cancellationToken)
@@ -2291,6 +2374,11 @@ public static class ArchiveErrorFormatter
     public static bool IsPasswordRelated(Exception exception)
     {
         var ex = exception is AggregateException aggregate ? aggregate.GetBaseException() : exception;
+        if (ex is System.Security.Cryptography.CryptographicException or SharpCompress.Common.CryptographicException)
+        {
+            return true;
+        }
+
         var lower = (ex.Message ?? string.Empty).ToLowerInvariant();
         return lower.Contains("password") || lower.Contains("encrypt") || lower.Contains("cryptographic") ||
                lower.Contains("decrypt") || lower.Contains("crypt") || lower.Contains("bad password");
