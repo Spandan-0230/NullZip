@@ -15,13 +15,15 @@ network feature is the updater, which contacts GitHub Releases and can be turned
 
 ## Screenshots
 
-| Home | Create |
+**Home**
+
+![Home](docs/screenshots/01-home.png)
+
+| Create | Browse |
 | --- | --- |
-| ![Home](docs/screenshots/01-home.png) | ![Create](docs/screenshots/02-create.png) |
-| **Browse** | **Checksum Toolkit** |
-| ![Browse](docs/screenshots/03-browse.png) | ![Checksum Toolkit](docs/screenshots/04-checksum-toolkit.png) |
-| **Settings** | |
-| ![Settings](docs/screenshots/05-settings.png) | |
+| ![Create](docs/screenshots/02-create.png) | ![Browse](docs/screenshots/03-browse.png) |
+| **Checksum Toolkit** | **Settings** |
+| ![Checksum Toolkit](docs/screenshots/04-checksum-toolkit.png) | ![Settings](docs/screenshots/05-settings.png) |
 
 ---
 
